@@ -1,15 +1,20 @@
 # %%
+import logging
 import numpy as np
 import pandas as pd
 import gzip
 import cartopy.crs as ccrs
-import matplotlib.pyplot as plt
 from cartopy.mpl.gridliner import LONGITUDE_FORMATTER, LATITUDE_FORMATTER
 import pyIGRF
+
 
 import matplotlib.pyplot as plt
 #from mpl_toolkits.basemap import Basemap
 from matplotlib.colors import LogNorm
+import matplotlib.dates as mdates
+from matplotlib.ticker import FuncFormatter
+import matplotlib.gridspec as gridspec
+
 
 from idl_colorbars import *
 import itertools
@@ -100,12 +105,12 @@ def add_zebra_frame(ax, lw=2, crs="pcarree", zorder=None):
 storm_num = "storm1"
 PATH = f"C:\\Users\\karen\\Programas\\particle_precipitation\\data"
 
-year = 2013
-month = 9
+year = 2015
+month = 6
 
 
-day1 = 27
-day2 = 28
+day1 = 21
+day2 = 24
 datas = []
 
 columns = ['Y', 'M', 'D', 'H', 'MI', 'S', 'mS', 'AMJD', 'FLAG', 'e-fl-00', 'e-fl-01', 'e-fl-02', 'e-fl-03', 
@@ -138,6 +143,43 @@ for day in range(day1,day2+1):
 
 dados = pd.concat(datas)
 
+print("Shape do DataFrame:")
+print(dados.shape)
+
+print("\nColunas:")
+print(dados.columns.tolist())
+
+print("\nPrimeiras linhas:")
+print(dados.head())
+
+print("\nÚltimas linhas:")
+print(dados.tail())
+
+print("\nTipos das colunas:")
+print(dados.dtypes)
+
+print("\nValores NaN por coluna:")
+print(dados.isna().sum())
+
+print("\nIntervalo temporal:")
+print(dados['datetime'].min(), "até", dados['datetime'].max())
+
+print("\nRad:")
+print(dados['Rad'].describe())
+print(dados['Rad'].head())
+
+print("\nEstatísticas de Long, Lat e Rad:")
+print(dados[['Long', 'Lat', 'Rad']].describe())
+
+print("\nPrimeiras 20 linhas de Long, Lat e Rad:")
+print(dados[['Long', 'Lat', 'Rad']].head(20))
+
+print("\nDatas presentes nos dados:")
+print(dados['datetime'].dt.date.unique())
+
+print("\nNúmero de registros por dia:")
+print(dados.groupby(dados['datetime'].dt.date).size())
+
 # mask = (dados['datetime'] > '2017-07-18 14:30:00') & (dados['datetime'] <= '2017-07-18 15:50:50')
 
 # # mask = (dados['Lat'] <= 15) & (dados['Lat'] >= -60)
@@ -148,7 +190,11 @@ dados = pd.concat(datas)
 # Assuming your DataFrame is called df and it has 'e-fl-00', 'Long', and 'Lat' columns
 longitudes = dados['Long']
 latitudes = dados['Lat']
-values = dados['e-fl-00']
+#values = dados['e-fl-00'] #electron 500-600 keV
+#values = dados['e-fl-02'] #electron 600-700 keV
+#values = dados['e-fl-02'] #electron 700-800 keV
+values = dados['p-fl-00'] #proton 9.50 - 13 MeV
+
 
 # plt.figure(figsize=(10,5))
 # plt.plot(np.log(values))
@@ -185,7 +231,7 @@ gl.yformatter = LATITUDE_FORMATTER
 
 # Scatter plot of the data
 sc = ax.scatter(longitudes, latitudes, c=values, 
-                cmap=mycmap, norm=LogNorm(vmin=1e0, vmax=1e6), s=4, alpha=0.8)
+                cmap=mycmap, norm=LogNorm(vmin=1e0, vmax=1e2), s=4, alpha=0.8)
 
 # ax.plot(xspace,euator, color="magenta",label="Magnetic equator",transform=ccrs.PlateCarree() )
 
@@ -196,8 +242,9 @@ cbar = plt.colorbar(sc, pad=0.05, shrink=0.7, orientation='horizontal')
 cbar.set_label(r'MeV$^{-1}$cm$^{-2}$s$^{-1}$sr$^{-1}$', fontsize=14)
 
 # Add a title
-plt.title(f"500-600 keV, {day1:02d}-{day2:02d} {month}-{year} \n", fontsize=16)
-
+#plt.title(f"600-700 keV, {day1:02d}-{day2:02d} {month}-{year} \n", fontsize=16)
+#plt.title(f"700-800 keV, {day1:02d}-{day2:02d} {month}-{year} \n", fontsize=16)
+plt.title(f"9.50 - 13 MeV, {day1:02d}-{day2:02d} {month}-{year} \n", fontsize=16)
 
 
 FIG_PATH = Path("C:/Users/karen/Programas/particle_precipitation/figures")
@@ -206,10 +253,644 @@ FIG_PATH.mkdir(exist_ok=True)  # garante que a pasta existe
 
 #plt.savefig(f'{storm_num}_proba-v_500-600keV-{day1:02d}-{day2:02d}_{month}_{year}.jpg', dpi=200, bbox_inches='tight')
 
-output_file = FIG_PATH / f"{storm_num}_proba-v_500-600keV-{day1:02d}-{day2:02d}_{month}_{year}.jpg"
+output_file = FIG_PATH / f"{storm_num}_proba-v_9.50-13MeV-{day1:02d}-{day2:02d}_{month}_{year}.jpg"
 
 plt.savefig(output_file, dpi=200, bbox_inches='tight')
 
+
+
+# %% PLOTS SERIES TEMPORAIS
+'''
+quero plotar aqui as séries temporais de precipitação para cada canal
+para isso, basta usar o dataframe "dados" e plotar a coluna "datetime" no eixo x
+canais de energia: f"600-700 keV, f"700-800 keV 800-900 keV elétrons
+f"9.50 - 13 MeV prótons
+
+o problema é que esse fluxo está atrelado a uma latitude e a uma longitude, 
+então preciso fazer um filtro para pegar os dados de uma região específica,
+a região da SAMA
+
+depois, preciso pegar o fluxo e transformar em uma série temporal 
+para cada canal de energia.
+'''
+
+#Cria umfiltro espacial, pegando apenas os dados dentro da SAMA
+mask_sama = (
+    (dados['Lat'] >= -50) & (dados['Lat'] <= 0) &
+    (dados['Long'] >= -90) & (dados['Long'] <= 40)
+)
+
+#Aplica o filtro e cria um novo dataframe só com os dados da SAMA
+dados_sama = dados.loc[mask_sama].copy()
+#define o índice temporal
+dados_sama = dados_sama.set_index('datetime').sort_index()
+
+
+
+# canais: 3 primeiros elétrons + 3 primeiros prótons
+e_cols = ['e-fl-00', 'e-fl-01', 'e-fl-02']
+p_cols = ['p-fl-00', 'p-fl-01', 'p-fl-02']
+
+#trata os zeros como NaN para não atrapalhar a média logarítmica depois
+for col in e_cols + p_cols:
+    dados_sama[col] = dados_sama[col].replace(0, np.nan)
+
+#calcula a média logarítmica para cada canal, ignorando os NaN
+def log_mean(x):
+    x = x[x > 0]
+    if len(x) == 0:
+        return np.nan
+    return np.exp(np.mean(np.log(x)))
+
+#agrupa os dados por minuto
+resampled = dados_sama.resample('1min')
+
+#cria um novo dataframe para armazenar as séries temporais
+ts = pd.DataFrame()
+
+# Para cada minuto:
+# 1) pega todos os valores dentro da SAMA naquele minuto
+# 2) calcula a média logarítmica
+# 3) salva como um ponto da série temporal
+# Representa o fluxo médio (log) de partículas na SAMA em um intervalo de 1 minuto
+
+
+# elétrons
+ts['e_0'] = resampled['e-fl-00'].apply(log_mean)
+ts['e_1'] = resampled['e-fl-01'].apply(log_mean)
+ts['e_2'] = resampled['e-fl-02'].apply(log_mean)
+
+# prótons
+ts['p_0'] = resampled['p-fl-00'].apply(log_mean)
+ts['p_1'] = resampled['p-fl-01'].apply(log_mean)
+ts['p_2'] = resampled['p-fl-02'].apply(log_mean)
+
+print(dados_sama['Lat'].min(), dados_sama['Lat'].max())
+print(dados_sama['Long'].min(), dados_sama['Long'].max())
+
+# ========================
+# GRID + FIGURA
+# ========================
+fig = plt.figure(figsize=(12, 8))
+
+gs = gridspec.GridSpec(
+    2, 2,
+    height_ratios=[1, 1],
+    width_ratios=[8, 0.8],
+    hspace=0.2,
+    wspace=0.03
+)
+
+# ===================== AXES =====================
+ax1 = fig.add_subplot(gs[0, 0])             # elétrons
+ax2 = fig.add_subplot(gs[1, 0], sharex=ax1) # prótons
+
+# Colunas da direita para legendas
+ax1_leg = fig.add_subplot(gs[0, 1])
+ax2_leg = fig.add_subplot(gs[1, 1])
+
+for ax in [ax1_leg, ax2_leg]:
+    ax.axis("off")
+
+electron_labels = {
+    'e_0': '600–700 keV',
+    'e_1': '700–800 keV',
+    'e_2': '800–900 keV'
+}
+
+proton_labels = {
+    'p_0': '9.5–13 MeV',
+    'p_1': '13–16 MeV',
+    'p_2': '16–20 MeV'
+}
+
+# ========================
+# ELÉTRONS
+# ========================
+for col in ['e_0', 'e_1', 'e_2']:
+    ax1.plot(
+        ts.index, ts[col],
+        linewidth=1.2,
+        label=electron_labels[col]
+    )
+
+ax1.set_yscale('log')
+ax1.set_ylabel(r'e flux [$\mathrm{MeV^{-1}\,cm^{-2}\,s^{-1}\,sr^{-1}}$]')
+
+ax1.grid(True, which='major', linestyle='-', alpha=0.3)
+
+ax1_leg.legend(
+    *ax1.get_legend_handles_labels(),
+    loc="upper left",
+    frameon=False
+)
+
+# ========================
+# PRÓTONS
+# ========================
+for col in ['p_0', 'p_1', 'p_2']:
+    ax2.plot(
+        ts.index, ts[col],
+        linewidth=1.2,
+        label=proton_labels[col]
+    )
+
+ax2.set_yscale('log')
+ax2.set_ylabel(r'p flux [$\mathrm{MeV^{-1}\,cm^{-2}\,s^{-1}\,sr^{-1}}$]')
+ax2.set_xlabel('Time')
+
+ax2.grid(True, which='major', linestyle='-', alpha=0.3)
+
+ax2_leg.legend(
+    *ax2.get_legend_handles_labels(),
+    loc="upper left",
+    frameon=False
+)
+
+# ========================
+# AJUSTES FINAIS
+# ========================
+plt.subplots_adjust(right=0.85)
+
+FIG_PATH = Path("C:/Users/karen/Programas/particle_precipitation/figures")
+FIG_PATH.mkdir(exist_ok=True)
+
+output_file = FIG_PATH / f"{storm_num}_proba-v_timeseries-{day1:02d}-{day2:02d}_{month}_{year}.jpg"
+
+plt.savefig(output_file, dpi=200, bbox_inches='tight')
+
+plt.show()
+
+
+
+#%% checagem de dados disponíveis para um período específico
+
+
+start_time = pd.Timestamp(2015, 6, 22, 8, 0, 0)
+end_time   = pd.Timestamp(2015, 6, 22, 18, 0, 0)
+
+dados_teste = dados_sama.loc[start_time:end_time]
+
+print(dados_teste.index.min(), dados_teste.index.max())
+print("Número de pontos:", len(dados_teste))
+
+
+
+# %% PLOTS SERIES TEMPORAIS
+'''
+Séries temporais de precipitação na SAMA
+com filtro temporal específico
+'''
+
+# ========================
+# 1. FILTRO ESPACIAL (SAMA)
+# ========================
+mask_sama = (
+    (dados['Lat'] >= -50) & (dados['Lat'] <= 0) &
+    (dados['Long'] >= -90) & (dados['Long'] <= 40)
+)
+
+dados_sama = dados.loc[mask_sama].copy()
+
+# ========================
+# 2. ÍNDICE TEMPORAL
+# ========================
+dados_sama = dados_sama.set_index('datetime').sort_index()
+
+# ========================
+# 3. LIMPEZA
+# ========================
+e_cols = ['e-fl-00', 'e-fl-01', 'e-fl-02']
+p_cols = ['p-fl-00', 'p-fl-01', 'p-fl-02']
+
+for col in e_cols + p_cols:
+    dados_sama[col] = dados_sama[col].replace(0, np.nan)
+
+# ========================
+# 4. MÉDIA LOG
+# ========================
+def log_mean(x):
+    x = x[x > 0]
+    if len(x) == 0:
+        return np.nan
+    return np.exp(np.mean(np.log(x)))
+
+# ========================
+# 5. RESAMPLE
+# ========================
+resampled = dados_sama.resample('1min')
+
+ts = pd.DataFrame()
+
+# elétrons
+ts['e_0'] = resampled['e-fl-00'].apply(log_mean)
+ts['e_1'] = resampled['e-fl-01'].apply(log_mean)
+ts['e_2'] = resampled['e-fl-02'].apply(log_mean)
+
+# prótons
+ts['p_0'] = resampled['p-fl-00'].apply(log_mean)
+ts['p_1'] = resampled['p-fl-01'].apply(log_mean)
+ts['p_2'] = resampled['p-fl-02'].apply(log_mean)
+
+# ========================
+# 6. FILTRO TEMPORAL (PERÍODO 01)
+# ========================
+start_time = pd.to_datetime('2015-06-22 11:00:00')
+end_time   = pd.to_datetime('2015-06-22 13:00:00')
+
+#ts = ts.loc[start_time:end_time]
+# cria grade temporal contínua
+time_index = pd.date_range(start=start_time, end=end_time, freq='1min')
+ts = ts.reindex(time_index)
+print(ts.index.min(), ts.index.max())
+print(len(ts))
+
+# ========================
+# 7. PLOT (GRIDSPEC)
+# ========================
+
+fig = plt.figure(figsize=(14, 8))
+
+gs = gridspec.GridSpec(
+    3, 2,
+    height_ratios=[1, 1, 0.09],
+    width_ratios=[8, 0.8],
+    hspace=0.2,
+    wspace=0.03
+)
+
+
+electron_labels = {
+    'e_0': '0.5–0.6 MeV',
+    'e_1': '0.6–0.7 MeV',
+    'e_2': '0.7–0.8 MeV'
+}
+
+proton_labels = {
+    'p_0': '9.5–13 MeV',
+    'p_1': '13–29 MeV',
+    'p_2': '29–61 MeV'
+}
+
+
+# ===================== AXES =====================
+ax1 = fig.add_subplot(gs[0, 0])             # elétrons
+ax2 = fig.add_subplot(gs[1, 0], sharex=ax1) # prótons
+ax3 = fig.add_subplot(gs[2, 0], sharex=ax1) # MLTU
+
+# Colunas da direita para legendas
+ax1_leg = fig.add_subplot(gs[0, 1]) # leg elétrons
+ax2_leg = fig.add_subplot(gs[1, 1]) # leg prótons
+ax3_leg = fig.add_subplot(gs[2, 1]) # leg MLTU (vazio, só para manter o grid)
+for ax in [ax1_leg, ax2_leg, ax3_leg]:
+    ax.axis("off")
+
+
+
+
+# ========================
+# ELÉTRONS
+# ========================
+for col in ['e_0', 'e_1', 'e_2']:
+    ax1.plot(
+        ts.index, ts[col],
+        marker='o', markersize=3,
+        linewidth=1.2,
+        label=electron_labels[col]
+    )
+
+ax1.set_yscale('log')
+ax1.set_ylabel('Electron Flux (MeV)')
+ax1.grid(True, which='major', axis='both', linestyle='-', linewidth=0.8, alpha=0.3)
+ax1.grid(True, which='minor', axis='x', linestyle=':', linewidth=0.5, alpha=0.7)
+
+ax1_leg.legend(
+    *ax1.get_legend_handles_labels(),
+    loc="upper left",
+    fontsize=10,
+    frameon=False
+)
+
+# ========================
+# PRÓTONS
+# ========================
+for col in ['p_0', 'p_1', 'p_2']:
+    ax2.plot(
+        ts.index, ts[col],
+        marker='o', markersize=3,
+        linewidth=1.2,
+        label=proton_labels[col]
+    )
+
+ax2.set_yscale('log')
+ax2.set_ylabel('Proton Flux (MeV)')
+ax2.grid(True, which='major', axis='both', linestyle='-', linewidth=0.8, alpha=0.3)
+ax2.grid(True, which='minor', axis='x', linestyle=':', linewidth=0.5, alpha=0.7)
+
+ax2_leg.legend(
+    *ax2.get_legend_handles_labels(),
+    loc="upper left",
+    fontsize=10,
+    frameon=False
+)
+
+# ========================
+# EIXO X
+# ========================
+
+dt_hours = (end_time - start_time).total_seconds() / 3600
+
+if dt_hours <= 3:
+    major_locator = mdates.MinuteLocator(interval=20)
+    minor_locator = mdates.MinuteLocator(interval=5)
+
+elif dt_hours <= 48:
+    major_locator = mdates.HourLocator(interval=3)
+    minor_locator = mdates.HourLocator(interval=1)
+
+else:
+    major_locator = mdates.DayLocator()
+    minor_locator = mdates.HourLocator(interval=6)
+
+
+def format_ut_complex(x, pos):
+    t = mdates.num2date(x).replace(tzinfo=None)
+    if t.hour == 0 and t.minute == 0:
+        return t.strftime("%H:%M\n%Y-%m-%d")
+    return t.strftime("%H:%M")
+
+
+# aplicar no eixo
+ax2.xaxis.set_major_locator(major_locator)
+ax2.xaxis.set_minor_locator(minor_locator)
+ax2.xaxis.set_major_formatter(FuncFormatter(format_ut_complex))
+
+ax2.minorticks_on()
+ax2.tick_params(axis='x', which='major', length=6)
+ax2.tick_params(axis='x', which='minor', length=3)
+
+# esconder labels nos outros painéis
+for ax in [ax1, ax3]:
+    ax.tick_params(labelbottom=False)
+
+# alinhar labels
+fig.align_ylabels([ax1, ax2, ax3])
+for ax in [ax1, ax2, ax3]:
+    ax.yaxis.label.set_size(12)
+
+# ajuste de posição do ax3
+pos = ax3.get_position()
+ax3.set_position([pos.x0, pos.y0 - 0.04, pos.width, pos.height])
+
+# ⚠️ IMPORTANTE: FORÇAR ATUALIZAÇÃO DOS TICKS AQUI (DEPOIS DE TUDO)
+fig.canvas.draw()
+
+
+# ========================
+# MLTU
+# ========================
+
+# série original
+mltu_raw = dados_sama['MLTU'].resample('1min').mean()
+
+# alinhamento temporal com ts
+mltu_raw = mltu_raw.reindex(ts.index)
+
+# interpolação para preencher gaps
+mltu_interp = mltu_raw.interpolate(method='time')
+
+ax3.set_ylabel("")
+ax3.set_ylim(0, 24)
+ax3.set_yticks([])
+ax3.set_facecolor('none')
+
+# sincronizar eixo X
+ax3.set_xlim(ax2.get_xlim())
+
+# remover bordas estilo Van Allen
+for spine in ax3.spines.values():
+    spine.set_visible(False)
+
+ax3.tick_params(axis='x', which='both', length=0, labelbottom=False)
+ticks = ax2.get_xticks()
+t_marks = pd.to_datetime(mdates.num2date(ticks)).tz_localize(None)
+
+# ========================
+# INTERPOLAR MLTU NOS MINOR TICKS
+# ========================
+mltu_marks = np.interp(
+    mdates.date2num(t_marks),
+    mdates.date2num(ts.index),
+    mltu_interp.values
+)
+# ========================
+# PLOT ABAIXO DO EIXO X 
+# ========================
+for tt, m in zip(t_marks, mltu_marks):
+    ax3.text(tt, 0.5, f"{m:.1f}")
+
+# label lateral
+ax3.text(
+    -0.02,
+    0.5,
+    "MLT",
+    transform=ax3.transAxes,
+    ha="right",
+    va="center",
+    fontsize=10
+)
+
+# ========================
+# AJUSTES FINAIS
+# ========================
+plt.subplots_adjust(right=0.85)
+
+FIG_PATH = Path("C:/Users/karen/Programas/particle_precipitation/figures")
+FIG_PATH.mkdir(exist_ok=True)
+
+output_file = FIG_PATH / f"{storm_num}_proba-v_timeseries-zoom-{day1:02d}-{day2:02d}_{month}_{year}.jpg"
+
+plt.savefig(output_file, dpi=200, bbox_inches='tight')
+
+plt.show()
 # %%
 
+
+
+# %% PLOTS SERIES TEMPORAIS NOVA TENTATIVA
+'''
+Séries temporais de precipitação na SAMA
+com filtro temporal específico
+'''
+
+# ========================
+# 1. FILTRO ESPACIAL (SAMA)
+# ========================
+mask_sama = (
+    (dados['Lat'] >= -50) & (dados['Lat'] <= 0) &
+    (dados['Long'] >= -90) & (dados['Long'] <= 40)
+)
+
+dados_sama = dados.loc[mask_sama].copy()
+
+# ========================
+# 2. ÍNDICE TEMPORAL
+# ========================
+dados_sama = dados_sama.set_index('datetime').sort_index()
+
+# ========================
+# 3. LIMPEZA
+# ========================
+e_cols = ['e-fl-00', 'e-fl-01', 'e-fl-02']
+p_cols = ['p-fl-00', 'p-fl-01', 'p-fl-02']
+
+for col in e_cols + p_cols:
+    dados_sama[col] = dados_sama[col].replace(0, np.nan)
+
+# ========================
+# 4. MÉDIA LOG
+# ========================
+def log_mean(x):
+    x = x[x > 0]
+    if len(x) == 0:
+        return np.nan
+    return np.exp(np.mean(np.log(x)))
+
+# ========================
+# 5. RESAMPLE
+# ========================
+resampled = dados_sama.resample('1min')
+
+ts = pd.DataFrame()
+
+# elétrons
+ts['e_0'] = resampled['e-fl-00'].apply(log_mean)
+ts['e_1'] = resampled['e-fl-01'].apply(log_mean)
+ts['e_2'] = resampled['e-fl-02'].apply(log_mean)
+
+# prótons
+ts['p_0'] = resampled['p-fl-00'].apply(log_mean)
+ts['p_1'] = resampled['p-fl-01'].apply(log_mean)
+ts['p_2'] = resampled['p-fl-02'].apply(log_mean)
+
+# ========================
+# 6. FILTRO TEMPORAL (PERÍODO 01)
+# ========================
+start_time = pd.to_datetime('2015-06-23 3:00:00')
+end_time   = pd.to_datetime('2015-06-23 8:00:00')
+
+#ts = ts.loc[start_time:end_time]
+# cria grade temporal contínua
+time_index = pd.date_range(start=start_time, end=end_time, freq='1min')
+ts = ts.reindex(time_index)
+print(ts.index.min(), ts.index.max())
+print(len(ts))
+
+# ========================
+# 7. PLOT (GRIDSPEC)
+# ========================
+
+fig = plt.figure(figsize=(14, 8))
+
+gs = gridspec.GridSpec(
+    2, 2,
+    height_ratios=[1, 1],
+    width_ratios=[8, 0.8],
+    hspace=0.2,
+    wspace=0.03
+)
+
+
+electron_labels = {
+    'e_0': '0.5–0.6 MeV',
+    'e_1': '0.6–0.7 MeV',
+    'e_2': '0.7–0.8 MeV'
+}
+
+proton_labels = {
+    'p_0': '9.5–13 MeV',
+    'p_1': '13–29 MeV',
+    'p_2': '29–61 MeV'
+}
+
+
+# ===================== AXES =====================
+ax1 = fig.add_subplot(gs[0, 0])             # elétrons
+ax2 = fig.add_subplot(gs[1, 0], sharex=ax1) # prótons
+
+
+# Colunas da direita para legendas
+ax1_leg = fig.add_subplot(gs[0, 1]) # leg elétrons
+ax2_leg = fig.add_subplot(gs[1, 1]) # leg prótons
+
+for ax in [ax1_leg, ax2_leg]:
+    ax.axis("off")
+
+# ========================
+# ELÉTRONS
+# ========================
+for col in ['e_0', 'e_1', 'e_2']:
+    ax1.plot(
+        ts.index, ts[col],
+        marker='o', markersize=3,
+        linewidth=1.2,
+        label=electron_labels[col]
+    )
+
+ax1.set_yscale('log')
+ax1.set_ylabel('Electron Flux (MeV)')
+ax1.grid(True, which='major', axis='both', linestyle='-', linewidth=0.8, alpha=0.3)
+ax1.grid(True, which='minor', axis='x', linestyle=':', linewidth=0.5, alpha=0.7)
+
+ax1_leg.legend(
+    *ax1.get_legend_handles_labels(),
+    loc="upper left",
+    fontsize=10,
+    frameon=False
+)
+
+# ========================
+# PRÓTONS
+# ========================
+for col in ['p_0', 'p_1', 'p_2']:
+    ax2.plot(
+        ts.index, ts[col],
+        marker='o', markersize=3,
+        linewidth=1.2,
+        label=proton_labels[col]
+    )
+
+ax2.set_yscale('log')
+ax2.set_ylabel('Proton Flux (MeV)')
+ax2.grid(True, which='major', axis='both', linestyle='-', linewidth=0.8, alpha=0.3)
+ax2.grid(True, which='minor', axis='x', linestyle=':', linewidth=0.5, alpha=0.7)
+
+ax2_leg.legend(
+    *ax2.get_legend_handles_labels(),
+    loc="upper left",
+    fontsize=10,
+    frameon=False
+)
+
+
+
+# alinhar labels
+fig.align_ylabels([ax1, ax2])
+for ax in [ax1, ax2]:
+    ax.yaxis.label.set_size(12)
+
+
+# ========================
+# AJUSTES FINAIS
+# ========================
+plt.subplots_adjust(right=0.85)
+
+FIG_PATH = Path("C:/Users/karen/Programas/particle_precipitation/figures")
+FIG_PATH.mkdir(exist_ok=True)
+
+output_file = FIG_PATH / f"{storm_num}_proba-v_timeseries-zoom-{day1:02d}-{day2:02d}_{month}_{year}.jpg"
+
+plt.savefig(output_file, dpi=200, bbox_inches='tight')
+
+plt.show()
 # %%

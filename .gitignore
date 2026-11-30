@@ -1,0 +1,29 @@
+﻿# Scientific data stored in Google Drive
+data/
+
+# Generated figures stored in Google Drive
+figures/
+
+# Python cache
+__pycache__/
+*.py[cod]
+*.pyo
+
+# Jupyter
+.ipynb_checkpoints/
+
+# Local environments
+.venv/
+venv/
+env/
+
+# IDE and operating system
+.DS_Store
+Thumbs.db
+
+# Temporary files
+*.tmp
+*.log
+
+# Local cache
+.map_cache/
