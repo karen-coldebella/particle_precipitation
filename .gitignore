@@ -27,3 +27,9 @@ Thumbs.db
 
 # Local cache
 .map_cache/
+
+# Dados grandes (Google Drive)
+scripts/PROBAV_EPT/
+scripts/RBSP_ECT/
+scripts/RBSP_EMFISIS/
+scripts/OMNI/

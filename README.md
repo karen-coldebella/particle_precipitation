@@ -29,7 +29,7 @@ Data from the Energetic Particle Telescope (EPT) onboard PROBA-V.
 - pandas
 - matplotlib
 - cartopy
-- pyIGRF
+- pyIGRF14
 - gzip
 
 Recommended environment creation:
@@ -37,7 +37,7 @@ Recommended environment creation:
 conda create -n particle_precipitation python=3.11
 conda activate particle_precipitation
 conda install numpy pandas matplotlib cartopy
-pip install pyIGRF
+pip install pyIGRF14
 
 ## Directory Structure
 
