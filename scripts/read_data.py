@@ -24,6 +24,30 @@ from matplotlib.patheffects import Stroke, Normal
 import cartopy.mpl.geoaxes
 
 from pathlib import Path
+import calendar
+
+# ========================
+# TAMANHO DAS FONTES (mude aqui para todos os plots)
+# ========================
+FS = 16        # números dos eixos, legendas, valores de MLT
+FS_LABEL = 18  # nomes dos eixos e da colorbar
+FS_TITLE = 20  # títulos
+
+# o mapa é uma figura grande (14x14), então usa fontes maiores
+FS_MAP = 22        # latitude/longitude e números da colorbar
+FS_MAP_LABEL = 24  # nome da colorbar
+FS_MAP_TITLE = 28  # título
+
+plt.rcParams.update({
+    'font.size': FS,
+    'axes.labelsize': FS_LABEL,
+    'axes.titlesize': FS_TITLE,
+    'figure.titlesize': FS_TITLE,
+    'xtick.labelsize': FS,
+    'ytick.labelsize': FS,
+    'legend.fontsize': FS,
+    'legend.title_fontsize': FS,
+})
 
 # %%
 
@@ -110,7 +134,7 @@ month = 6
 
 
 day1 = 21
-day2 = 24
+day2 = 26
 datas = []
 
 columns = ['Y', 'M', 'D', 'H', 'MI', 'S', 'mS', 'AMJD', 'FLAG', 'e-fl-00', 'e-fl-01', 'e-fl-02', 'e-fl-03', 
@@ -124,7 +148,8 @@ columns = ['Y', 'M', 'D', 'H', 'MI', 'S', 'mS', 'AMJD', 'FLAG', 'e-fl-00', 'e-fl
  'Bvec-2', 'Long', 'Lat', 'Rad', 'PitchU', 'BvecU-0', 'BvecU-1', 'BvecU-2', 'BU', 'LU', 'Rinv', 
  'Lat_mag', 'Lat_inv', 'MLTU', 'PitchI', 'BvecI-0', 'BvecI-1', 'BvecI-2', 'BI', 'LI', 'MLTI']
 for day in range(day1,day2+1):
-    data_path = f'{PATH}/PROBAV_EPT_{year:04d}{month:02d}{day:02d}_L1d.dat'
+    data_path = (f'{PATH}/probaV/probaV{year:04d}/probaV{year:04d}{month:02d}/'
+                 f'PROBAV_EPT_{year:04d}{month:02d}{day:02d}_L1d.dat')
     data = np.loadtxt(data_path,skiprows=25)
 
     df = pd.DataFrame(data, columns=columns)
@@ -190,10 +215,10 @@ print(dados.groupby(dados['datetime'].dt.date).size())
 # Assuming your DataFrame is called df and it has 'e-fl-00', 'Long', and 'Lat' columns
 longitudes = dados['Long']
 latitudes = dados['Lat']
-#values = dados['e-fl-00'] #electron 500-600 keV
+values = dados['e-fl-00'] #electron 500-600 keV
 #values = dados['e-fl-02'] #electron 600-700 keV
 #values = dados['e-fl-02'] #electron 700-800 keV
-values = dados['p-fl-00'] #proton 9.50 - 13 MeV
+#values = dados['p-fl-00'] #proton 9.50 - 13 MeV
 
 
 # plt.figure(figsize=(10,5))
@@ -223,6 +248,8 @@ gl = ax.gridlines(crs=crs, draw_labels=True,
 
 gl.xformatter = LONGITUDE_FORMATTER
 gl.yformatter = LATITUDE_FORMATTER
+gl.xlabel_style = {'size': FS_MAP}
+gl.ylabel_style = {'size': FS_MAP}
 
 # ax.gridlines(draw_labels=True, dms=True, x_inline=False, y_inline=False)
 
@@ -231,20 +258,32 @@ gl.yformatter = LATITUDE_FORMATTER
 
 # Scatter plot of the data
 sc = ax.scatter(longitudes, latitudes, c=values, 
-                cmap=mycmap, norm=LogNorm(vmin=1e0, vmax=1e2), s=4, alpha=0.8)
+                cmap=mycmap, norm=LogNorm(vmin=1e0, vmax=1e7), s=4, alpha=0.8)
 
-# ax.plot(xspace,euator, color="magenta",label="Magnetic equator",transform=ccrs.PlateCarree() )
+# Equador magnético (IGRF, 100 km): só precisa da faixa de latitudes perto do equador,
+# o que deixa o cálculo bem mais rápido do que a grade global
+xspace = np.arange(-180, 181, 1.0)
+yspace = np.arange(-30, 30.01, 0.25)
+decimal_year = year + (month - 0.5) / 12
+incl, euator, magnt = calculateMag(xspace, yspace, decimal_year, 100)
+ax.plot(xspace, euator, color="magenta", linewidth=3,
+        label="IGRF magnetic equator (100 km)", transform=ccrs.PlateCarree())
+# legenda fora do mapa (acima dos rótulos de longitude) para não cobrir os dados
+ax.legend(loc='lower center', bbox_to_anchor=(0.5, 1.07), fontsize=FS_MAP, frameon=False)
 
 # CS = ax.contour(xspace, yspace,magnt, cmap='jet', transform=ccrs.PlateCarree())
 # ax.clabel(CS, inline=True, fontsize=10)#, manual=manual_locations)
 # # Add a colorbar
 cbar = plt.colorbar(sc, pad=0.05, shrink=0.7, orientation='horizontal')
-cbar.set_label(r'MeV$^{-1}$cm$^{-2}$s$^{-1}$sr$^{-1}$', fontsize=14)
+cbar.set_label(r'Electron flux [MeV$^{-1}$ cm$^{-2}$ s$^{-1}$ sr$^{-1}$]', fontsize=FS_MAP_LABEL)
+cbar.ax.tick_params(labelsize=FS_MAP)
 
 # Add a title
-#plt.title(f"600-700 keV, {day1:02d}-{day2:02d} {month}-{year} \n", fontsize=16)
+month_name = calendar.month_abbr[month]  # ex.: 6 -> "Jun"
+ax.set_title(f"PROBA-V/EPT e$^-$ 500–600 keV, {day1}–{day2} {month_name} {year}\n",
+             fontsize=FS_MAP_TITLE, pad=60)  # pad abre espaço para a legenda
 #plt.title(f"700-800 keV, {day1:02d}-{day2:02d} {month}-{year} \n", fontsize=16)
-plt.title(f"9.50 - 13 MeV, {day1:02d}-{day2:02d} {month}-{year} \n", fontsize=16)
+#plt.title(f"9.50 - 13 MeV, {day1:02d}-{day2:02d} {month}-{year} \n", fontsize=16)
 
 
 FIG_PATH = Path("C:/Users/karen/Programas/particle_precipitation/figures")
@@ -253,7 +292,7 @@ FIG_PATH.mkdir(exist_ok=True)  # garante que a pasta existe
 
 #plt.savefig(f'{storm_num}_proba-v_500-600keV-{day1:02d}-{day2:02d}_{month}_{year}.jpg', dpi=200, bbox_inches='tight')
 
-output_file = FIG_PATH / f"{storm_num}_proba-v_9.50-13MeV-{day1:02d}-{day2:02d}_{month}_{year}.jpg"
+output_file = FIG_PATH / f"{storm_num}_proba-v_500-600keV-{day1:02d}-{day2:02d}_{month}_{year}.jpg"
 
 plt.savefig(output_file, dpi=200, bbox_inches='tight')
 
@@ -567,7 +606,7 @@ ax1.grid(True, which='minor', axis='x', linestyle=':', linewidth=0.5, alpha=0.7)
 ax1_leg.legend(
     *ax1.get_legend_handles_labels(),
     loc="upper left",
-    fontsize=10,
+    fontsize=FS,
     frameon=False
 )
 
@@ -590,7 +629,7 @@ ax2.grid(True, which='minor', axis='x', linestyle=':', linewidth=0.5, alpha=0.7)
 ax2_leg.legend(
     *ax2.get_legend_handles_labels(),
     loc="upper left",
-    fontsize=10,
+    fontsize=FS,
     frameon=False
 )
 
@@ -636,7 +675,7 @@ for ax in [ax1, ax3]:
 # alinhar labels
 fig.align_ylabels([ax1, ax2, ax3])
 for ax in [ax1, ax2, ax3]:
-    ax.yaxis.label.set_size(12)
+    ax.yaxis.label.set_size(FS_LABEL)
 
 # ajuste de posição do ax3
 pos = ax3.get_position()
@@ -687,7 +726,7 @@ mltu_marks = np.interp(
 # PLOT ABAIXO DO EIXO X 
 # ========================
 for tt, m in zip(t_marks, mltu_marks):
-    ax3.text(tt, 0.5, f"{m:.1f}")
+    ax3.text(tt, 0.5, f"{m:.1f}", fontsize=FS)
 
 # label lateral
 ax3.text(
@@ -697,7 +736,7 @@ ax3.text(
     transform=ax3.transAxes,
     ha="right",
     va="center",
-    fontsize=10
+    fontsize=FS
 )
 
 # ========================
@@ -845,7 +884,7 @@ ax1.grid(True, which='minor', axis='x', linestyle=':', linewidth=0.5, alpha=0.7)
 ax1_leg.legend(
     *ax1.get_legend_handles_labels(),
     loc="upper left",
-    fontsize=10,
+    fontsize=FS,
     frameon=False
 )
 
@@ -868,7 +907,7 @@ ax2.grid(True, which='minor', axis='x', linestyle=':', linewidth=0.5, alpha=0.7)
 ax2_leg.legend(
     *ax2.get_legend_handles_labels(),
     loc="upper left",
-    fontsize=10,
+    fontsize=FS,
     frameon=False
 )
 
@@ -877,7 +916,7 @@ ax2_leg.legend(
 # alinhar labels
 fig.align_ylabels([ax1, ax2])
 for ax in [ax1, ax2]:
-    ax.yaxis.label.set_size(12)
+    ax.yaxis.label.set_size(FS_LABEL)
 
 
 # ========================
