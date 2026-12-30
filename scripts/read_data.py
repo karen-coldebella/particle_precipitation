@@ -10,7 +10,7 @@ import pyIGRF14 as pyIGRF
 
 import matplotlib.pyplot as plt
 #from mpl_toolkits.basemap import Basemap
-from matplotlib.colors import LogNorm
+from matplotlib.colors import LogNorm, LinearSegmentedColormap
 import matplotlib.dates as mdates
 from matplotlib.ticker import FuncFormatter
 import matplotlib.gridspec as gridspec
@@ -49,6 +49,7 @@ plt.rcParams.update({
     'legend.fontsize': FS,
     'legend.title_fontsize': FS,
 })
+
 
 # %%
 
@@ -244,7 +245,9 @@ values = dados['e-fl-00'] #electron 500-600 keV
 # plt.figure(figsize=(10,5))
 # plt.plot(np.log(values))
 
-mycmap="rainbow"
+# YlOrRd sem o trecho mais claro (some no fundo branco); acessível para daltônicos
+mycmap = LinearSegmentedColormap.from_list(
+    "YlOrRd_cut", plt.get_cmap("YlOrRd")(np.linspace(0.1, 1, 256)))
 # mycmap=getcmap(13)
 
 # Set up the map
@@ -256,7 +259,9 @@ crs = ccrs.PlateCarree(central_longitude=0)
 fig = plt.figure(figsize=(14, 14))
 ax = fig.add_subplot(projection=crs)
 
-ax.coastlines()
+# continentes por cima dos dados, com borda branca
+ax.coastlines(linewidth=1.3, color="black", zorder=5).set_path_effects(
+    [pe.withStroke(linewidth=3, foreground="white")])
 ax.set_extent((-180, 180, -90, 90))
 # ax.set_xticks((-180, -180, -90, -90))
 # ax.set_yticks((25, 30, 35, 40))
@@ -286,7 +291,7 @@ xspace = np.arange(-180, 181, 1.0)
 yspace = np.arange(-30, 30.01, 0.25)
 decimal_year = year + (month - 0.5) / 12
 incl, euator, magnt = calculateMag(xspace, yspace, decimal_year, 100)
-ax.plot(xspace, euator, color="magenta", linewidth=3,
+ax.plot(xspace, euator, color="#0050d0", linewidth=3, zorder=6,
         label="IGRF magnetic equator (100 km)", transform=ccrs.PlateCarree())
 # legenda fora do mapa (acima dos rótulos de longitude) para não cobrir os dados
 ax.legend(loc='lower center', bbox_to_anchor=(0.5, 1.07), fontsize=FS_MAP, frameon=False)

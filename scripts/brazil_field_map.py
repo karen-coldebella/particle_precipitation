@@ -20,6 +20,8 @@ Usage
 Required packages: numpy, matplotlib, cartopy, ppigrf.
 """
 
+#%%
+
 import argparse
 from dataclasses import dataclass, replace
 from datetime import datetime
@@ -208,3 +210,5 @@ def main():
 
 if __name__ == "__main__":
     main()
+
+# %%
