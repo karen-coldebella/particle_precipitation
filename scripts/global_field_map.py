@@ -205,16 +205,16 @@ class Config:
     #   "IGRF"     -> internal field only (no external field, IRBEM extMag='0')
     #   "EXTERNAL" -> IGRF + EXTERNAL_MODEL
     LSTAR_FIELD: str = "EXTERNAL"
-    LSTAR_LEVELS: tuple = (1.2, 1.5, 2, 3, 4)   # L* = 1 is not attainable (see notes)
+    LSTAR_LEVELS: tuple = (1.5, 2, 3, 4, 5, 6)   # L* = 1 is not attainable (see notes)
     # Explicit equatorial radii [Re] where L* is computed.  Denser at low R, where
     # the contours need it.  R <= 1 (centre/surface of the Earth) never gives a
     # valid L*.  Leave empty () to use LSTAR_R_GRID instead.
     # The grid MUST cover all LSTAR_LEVELS: with only (2, 3, 4) the levels 1.2 and
     # 1.5 (below the grid) and 4 (at its edge) have no contour.  Rows already
     # cached for other radii are reused.
-    LSTAR_R_LIST: tuple = (2.0, 3.0, 4.0, 5.0, 6.0)
+    LSTAR_R_LIST: tuple = (1.05, 1.15, 1.3, 1.6, 2.0, 2.5, 3.0, 4.0, 5.0, 6.0)
     LSTAR_R_GRID: tuple = (2.0, 7.0, 1.0)   # used only if LSTAR_R_LIST is empty
-    LSTAR_MLT_STEP: float = 3.0 #1.0             # 1.0-1.5 gives smoother lines (but is slower)
+    LSTAR_MLT_STEP: float = 1.0     # 1.0-1.5 gives smoother lines (but is slower)
     # Quick test: LSTAR_R_LIST=(2.0, 3.0, 4.0, 5.0, 6.0) and LSTAR_MLT_STEP=3.0.
     # Smooth lines: LSTAR_MLT_STEP=1.0 or 1.5 (rows already cached for another
     # MLT step are recomputed; the cache is per radius AND per MLT step).
