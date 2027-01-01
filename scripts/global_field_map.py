@@ -7,6 +7,7 @@ Global map of the total geomagnetic field intensity, with OPTIONAL independent
 overlays:
 
     LAYER A  (PLOT_B)           total field intensity F (nT), IGRF
+    LAYER M  (PLOT_LM)          McIlwain L (Lm) contour lines, IGRF only
     LAYER B  (PLOT_LSTAR)       L* contour lines (IGRF only OR with external field)
     LAYER C  (PLOT_FOOTPRINTS)  footprints of Van Allen Probes, THEMIS, PROBA-V
     LAYER D  (PLOT_PLASMAPAUSE) plasmapause line
@@ -16,6 +17,7 @@ configuration (`cfg`).  Switch layers on/off in SECTION 1 or from the command
 line, e.g.:
 
     python global_field_map.py                       # default layers and date
+                                                       (F at 820 km + McIlwain L)
     python global_field_map.py --layers B            # field intensity only
     python global_field_map.py --layers B,FOOT       # field + footprints
     python global_field_map.py --layers B,FOOT,PP --date 2015-03-17T12:00
@@ -27,7 +29,7 @@ Required packages
 -----------------
     always      : numpy, matplotlib, cartopy
     layer A     : ppigrf                      (pip install ppigrf)
-    layers B,C,D: spacepy (with IRBEM)        (pip install spacepy)
+    layers M,B,C,D: spacepy (with IRBEM)      (pip install spacepy)
     layer C     : sscws (THEMIS and Van Allen Probes ephemeris)  (pip install sscws)
                   sgp4  (PROBA-V from TLE)                       (pip install sgp4)
 
@@ -62,6 +64,14 @@ With Config.FOOTPRINT_FALLBACK_IGRF = True, each failed point is traced again
 with the internal field only (IGRF) and drawn as an OPEN circle; the printout
 says how many points were filled this way and at which radial distance the
 external-field tracing failed.
+
+McIlwain L with IGRF only (Layer M)
+-----------------------------------
+Lm is computed by IRBEM at every point of a lat/lon grid at MAP_ALT_KM, for
+particles mirroring at that point (local pitch angle 90 deg), with the internal
+field only.  It changes only with the slow (yearly) variation of the IGRF, so one
+map is valid for the whole month.  IRBEM returns Lm with a NEGATIVE sign where the
+particle is in the loss cone; the value of L is the absolute value, used here.
 
 L* with IGRF or with an external field (Layer B)
 ------------------------------------------------
@@ -112,6 +122,7 @@ import os
 import pickle
 import re
 import shutil
+import sys
 import time
 import urllib.parse
 import urllib.request
@@ -121,6 +132,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 import numpy as np
 import matplotlib.pyplot as plt
+import matplotlib.patheffects as pe
 from matplotlib.lines import Line2D
 import cartopy.crs as ccrs
 import cartopy.feature as cfeature
@@ -155,12 +167,13 @@ class Config:
 
     # ---- layer switches (each layer is independent) -------------------------
     PLOT_B: bool = True              # Layer A: total field intensity
-    PLOT_LSTAR: bool = True          # Layer B: L* contours
-    PLOT_FOOTPRINTS: bool = True    # Layer C: probe footprints
+    PLOT_LM: bool = True             # Layer M: McIlwain L contours (IGRF only)
+    PLOT_LSTAR: bool = False         # Layer B: L* contours (valid only at DATE)
+    PLOT_FOOTPRINTS: bool = False    # Layer C: probe footprints
     PLOT_PLASMAPAUSE: bool = False   # Layer D: plasmapause
 
     # ---- map ----------------------------------------------------------------
-    MAP_ALT_KM: float = 0.0         # altitude of the map surface (0 = ground)
+    MAP_ALT_KM: float = 820.0       # altitude of the map surface (PROBA-V orbit; 0 = ground)
     GRID_STEP_DEG: float = 2.0      # lat/lon step for the field intensity grid
     PROJECTION: str = "PlateCarree" # "PlateCarree" or "Robinson"
     CMAP: str = "viridis"           #viridis, plasma, inferno, magma, cividis, coolwarm, RdYlBu_r
@@ -182,6 +195,10 @@ class Config:
                     "magnetosphere/Qin-Denton/1min")
     QD_DIR: str = "QinDenton"       # local folder; files are saved as QD_DIR/YYYY/<file>
     QD_TIMEOUT_S: int = 60          # download timeout [s]
+
+    # ---- Layer M: McIlwain L (IGRF only) -------------------------------------
+    LM_LEVELS: tuple = (1.2, 1.5, 2, 3, 4)
+    LM_STEP_DEG: float = 2.0        # lat/lon step of the Lm grid
 
     # ---- Layer B: L* --------------------------------------------------------
     # Field used for L* (and for tracing the L* contours to the map surface):
@@ -243,12 +260,11 @@ class Config:
     PP_MLT_STEP: float = 0.5
 
     # ---- output -------------------------------------------------------------
-    # Figures are saved in OUTPUT_DIR (created if missing), relative to the folder
-    # where you run the script / notebook.  Use an absolute path if you prefer,
-    # e.g. "/Users/karen/Programas/particle_precipitation/figures".
-    OUTPUT_DIR: str = "figures"
-    OUTPUT: str = ""                # file name; empty = automatic name with date/time
-    DPI: int = 200
+    # empty = Google Drive: .../ParticlePrecipitation-Results/figures/global_field_map
+    # (see default_output_dir); or write any other folder here, e.g. "figures"
+    OUTPUT_DIR: str = ""
+    OUTPUT: str = ""                # file name; empty = automatic name, saved as .png and .pdf
+    DPI: int = 300
     FONT_SIZE: float = 16.0         # EVERY text of the map (title, axes, colorbar, legend, L* labels)
     SHOW: bool = True               # show the figure window / notebook plot
     CACHE_DIR: str = ".map_cache"
@@ -884,12 +900,55 @@ def plot_B_intensity(ax, cfg):
     # ppigrf takes geodetic lat/lon (deg), height above ellipsoid (km), a datetime
     Be, Bn, Bu = ppigrf.igrf(lon2d, lat2d, cfg.MAP_ALT_KM, cfg.DATE)
     F = np.sqrt(Be ** 2 + Bn ** 2 + Bu ** 2).squeeze()
+    i, j = np.unravel_index(np.argmin(F), F.shape)
+    print(f"  F minimum (SAA) at {cfg.MAP_ALT_KM:g} km: {F[i, j]:.0f} nT at "
+          f"lat {lats[i]:.0f}, lon {lons[j]:.0f} (grid step {cfg.GRID_STEP_DEG:g} deg)")
     cs = ax.contourf(lon2d, lat2d, F, levels=cfg.B_LEVELS, cmap=cfg.CMAP,
                      transform=ccrs.PlateCarree(), zorder=1)
     cb = plt.colorbar(cs, ax=ax, orientation="horizontal", pad=0.08, shrink=0.7)
     cb.set_label(f"Total field intensity F (nT), IGRF, alt = {cfg.MAP_ALT_KM:g} km",
                  fontsize=cfg.FONT_SIZE)
     cb.ax.tick_params(labelsize=cfg.FONT_SIZE)
+
+# =============================================================================
+# SECTION 5b - LAYER M: McILWAIN L CONTOURS  (IGRF only)
+# =============================================================================
+def compute_lm_grid(cfg):
+    """McIlwain L (IGRF, local pitch angle 90 deg) on a lat/lon grid at MAP_ALT_KM."""
+    irb, spc, spt = _irbem()
+    lons = np.arange(-180, 180 + 1e-6, cfg.LM_STEP_DEG)
+    # L > 10 beyond ~80 deg of latitude: not needed, and the poles are singular
+    lats = np.arange(-80, 80 + 1e-6, cfg.LM_STEP_DEG)
+    lon2d, lat2d = np.meshgrid(lons, lats)
+
+    def _compute():
+        n = lon2d.size
+        ticks = spt.Ticktock([cfg.DATE] * n, "UTC")
+        loci = spc.Coords(np.column_stack([np.full(n, cfg.MAP_ALT_KM), lat2d.ravel(),
+                                           lon2d.ravel()]),
+                          "GDZ", "sph", units=["km", "deg", "deg"], ticks=ticks)
+        out = irb.get_Lm(ticks, loci, [90], extMag=IRBEM_NO_EXTERNAL, intMag="IGRF",
+                         omnivals=null_omnivals(n))
+        # negative sign = loss cone (see the docstring at the top); |Lm| is L
+        Lm = np.abs(np.asarray(out["Lm"], dtype=float)).reshape(lon2d.shape)
+        Lm[~(Lm < 50)] = np.nan
+        return Lm
+
+    key = dict(kind="lm_grid", date=cfg.DATE.isoformat(), field=IRBEM_NO_EXTERNAL,
+               step=cfg.LM_STEP_DEG, alt=cfg.MAP_ALT_KM)
+    return lon2d, lat2d, disk_cache(cfg, key, _compute)
+
+
+def plot_Lm(ax, cfg):
+    """Contour lines of the McIlwain L, labelled on the line."""
+    lon2d, lat2d, Lm = compute_lm_grid(cfg)
+    cs = ax.contour(lon2d, lat2d, np.ma.masked_invalid(Lm), levels=sorted(cfg.LM_LEVELS),
+                    colors="white", linewidths=1.6, transform=ccrs.PlateCarree(), zorder=6)
+    halo = [pe.withStroke(linewidth=3, foreground="0.15")]
+    cs.set_path_effects(halo)
+    for txt in ax.clabel(cs, fmt="%g", fontsize=cfg.FONT_SIZE, inline=True):
+        txt.set_path_effects(halo)
+
 
 # =============================================================================
 # SECTION 6 - LAYER B: L* CONTOURS  (IGRF only or IGRF + external field)
@@ -1412,7 +1471,7 @@ def plot_plasmapause(ax, cfg):
 # =============================================================================
 def build_map(cfg):
     """Create the base map, then call ONLY the enabled layers (bottom -> top)."""
-    if not any([cfg.PLOT_B, cfg.PLOT_LSTAR, cfg.PLOT_FOOTPRINTS, cfg.PLOT_PLASMAPAUSE]):
+    if not any([cfg.PLOT_B, cfg.PLOT_LM, cfg.PLOT_LSTAR, cfg.PLOT_FOOTPRINTS, cfg.PLOT_PLASMAPAUSE]):
         raise SystemExit("All layers are switched off - nothing to plot.")
     if cfg.PLOT_LSTAR:
         lstar_ext_model(cfg)      # validates LSTAR_FIELD before doing any work
@@ -1420,6 +1479,8 @@ def build_map(cfg):
     used_fallback = False
     if cfg.PLOT_B:
         plot_B_intensity(ax, cfg)
+    if cfg.PLOT_LM:
+        plot_Lm(ax, cfg)
     if cfg.PLOT_LSTAR:
         plot_Lstar(ax, cfg)
     if cfg.PLOT_PLASMAPAUSE:
@@ -1458,9 +1519,13 @@ def build_map(cfg):
     lstar_igrf = cfg.PLOT_LSTAR and lstar_ext_model(cfg) == IRBEM_NO_EXTERNAL
     lstar_ext = cfg.PLOT_LSTAR and not lstar_igrf
     uses_external = lstar_ext or cfg.PLOT_FOOTPRINTS or cfg.PLOT_PLASMAPAUSE
-    title = f"{cfg.DATE:%Y-%m-%d %H:%M} UTC   |   alt = {cfg.MAP_ALT_KM:g} km"
+    # IGRF-only layers do not depend on the time of day
+    when = f"{cfg.DATE:%Y-%m-%d %H:%M} UTC" if uses_external or lstar_igrf else f"{cfg.DATE:%Y-%m-%d}"
+    title = f"{when}   |   alt = {cfg.MAP_ALT_KM:g} km"
     if uses_external:
         title += f"   |   ext. field: {cfg.EXTERNAL_MODEL}"
+    if cfg.PLOT_LM:
+        title += "   |   lines: McIlwain L (IGRF)"
     if lstar_igrf:
         title += "   |   L*: IGRF only"
     ax.set_title(title, fontsize=cfg.FONT_SIZE)
@@ -1478,7 +1543,7 @@ def parse_args(cfg):
     desc = doc_lines[0].strip() if doc_lines and doc_lines[0].strip() else "Global geomagnetic field map"
     p = argparse.ArgumentParser(description=desc)
     p.add_argument("--date", help="UTC, e.g. 2015-03-17T12:00")
-    p.add_argument("--layers", help="comma list from B,LSTAR,FOOT,PP  (or 'all')")
+    p.add_argument("--layers", help="comma list from B,LM,LSTAR,FOOT,PP  (or 'all')")
     p.add_argument("--alt", type=float, help="map altitude in km")
     p.add_argument("--model", help="external field model (T89, T96, T01, T01STORM, T05)")
     p.add_argument("--lstar-field", help="field used for L*: IGRF (internal only) or EXTERNAL")
@@ -1494,9 +1559,9 @@ def parse_args(cfg):
     if a.layers:
         want = {s.strip().upper() for s in a.layers.split(",")}
         if "ALL" in want:
-            want = {"B", "LSTAR", "FOOT", "PP"}
-        cfg = replace(cfg, PLOT_B="B" in want, PLOT_LSTAR="LSTAR" in want,
-                      PLOT_FOOTPRINTS="FOOT" in want, PLOT_PLASMAPAUSE="PP" in want)
+            want = {"B", "LM", "LSTAR", "FOOT", "PP"}
+        cfg = replace(cfg, PLOT_B="B" in want, PLOT_LM="LM" in want,
+                      PLOT_LSTAR="LSTAR" in want, PLOT_FOOTPRINTS="FOOT" in want, PLOT_PLASMAPAUSE="PP" in want)
     if a.alt is not None:
         cfg = replace(cfg, MAP_ALT_KM=a.alt)
     if a.model:
@@ -1516,23 +1581,44 @@ def parse_args(cfg):
     return cfg
 
 
+def default_output_dir():
+    """
+    Folder of this script in Google Drive (macOS); "figures" on other systems.
+    The "*" avoids writing the account e-mail in the code.
+    """
+    if sys.platform != "darwin":
+        return Path("figures")
+    found = list((Path.home() / "Library" / "CloudStorage").glob(
+        "GoogleDrive-*/Meu Drive/ParticlePrecipitation-Results/figures"))
+    if len(found) != 1:
+        raise FileNotFoundError(
+            f"Expected 1 figures folder in Google Drive, found {len(found)}.  Is Google "
+            "Drive running?  Otherwise set Config.OUTPUT_DIR to a local folder.")
+    return found[0] / "global_field_map"
+
+
+def auto_stem(cfg):
+    """File name (no extension) with the line layers, the altitude and the date."""
+    lines = "".join(f"_{n}" for n, on in (("Lm", cfg.PLOT_LM), ("Lstar", cfg.PLOT_LSTAR)) if on)
+    needs_time = cfg.PLOT_LSTAR or cfg.PLOT_FOOTPRINTS or cfg.PLOT_PLASMAPAUSE
+    return (f"global_geomagnetic_field{lines}_{cfg.MAP_ALT_KM:g}km_"
+            + cfg.DATE.strftime("%Y%m%d_%H%M" if needs_time else "%Y%m%d"))
+
+
 def main():
     cfg = parse_args(Config())
     if cfg.DIAGNOSE_LSTAR:
         diagnose_lstar(cfg)
         return
-    fig, _ax = build_map(cfg)
-
-    # Folder where the figure is saved (created if it does not exist)
-    output_dir = Path(cfg.OUTPUT_DIR).expanduser()
+    # Folder first: without Google Drive, stop before the calculation
+    output_dir = Path(cfg.OUTPUT_DIR).expanduser() if cfg.OUTPUT_DIR else default_output_dir()
     output_dir.mkdir(parents=True, exist_ok=True)
 
-    # File name: user-defined, or descriptive with the simulation date and time
-    filename = cfg.OUTPUT or f"00global_geomagnetic_field_Lstar_{cfg.DATE:%Y%m%d_%H%M}.png"
-    output_path = output_dir / filename
-
-    fig.savefig(output_path, dpi=cfg.DPI, bbox_inches="tight")
-    print(f"Figure saved successfully: {output_path.resolve()}")
+    fig, _ax = build_map(cfg)
+    stem = auto_stem(cfg)
+    for name in ([cfg.OUTPUT] if cfg.OUTPUT else [f"{stem}.png", f"{stem}.pdf"]):
+        fig.savefig(output_dir / name, dpi=cfg.DPI, bbox_inches="tight")
+        print(f"Figure saved successfully: {(output_dir / name).resolve()}")
     if cfg.SHOW:
         plt.show()
 
