@@ -5,7 +5,7 @@ export PROBAV_DATA_ROOT="$PROBAV_BASE/data/probaV"      # arquivos diários L1d
 export PROBAV_OUT="$PROBAV_BASE/results/probav_monthly" # arquivos mensais e mapas
 export CARTOPY_DATA_DIR="$PROBAV_BASE/cache/cartopy"    # linhas de costa
 export MPLCONFIGDIR="$PROBAV_BASE/cache/matplotlib"
-export PATH="$PROBAV_BASE/envs/probav/bin:$PATH"
+export PATH="$PROBAV_BASE/envs/precipitation_saa/bin:$PATH"
 export PYTHONNOUSERSITE=1
 export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1         # o paralelismo é por mês
 mkdir -p "$PROBAV_DATA_ROOT" "$PROBAV_OUT" "$CARTOPY_DATA_DIR" "$MPLCONFIGDIR"
