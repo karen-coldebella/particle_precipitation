@@ -88,6 +88,7 @@ import argparse
 import gzip
 import hashlib
 import io
+import multiprocessing
 import time
 import warnings
 from dataclasses import dataclass, replace
@@ -175,6 +176,7 @@ class Config:
     # detector (L is then the shell through the spacecraft position).
     LSTAR_ALPHA_DEG: float = 90.0
     CHUNK: int = 240                        # points per IRBEM call (= cache unit)
+    JOBS: int = 1                           # chunks computed at the same time (Linux only, e.g. JACI)
     QD_DIR: str = "QinDenton"
     CACHE_DIR: str = ".map_cache"
 
@@ -199,6 +201,7 @@ class Config:
     DIAG: bool = True                       # also save the validity map (lon x lat)
     DPI: int = 200
     SHOW: bool = True
+    ONLY_DOWNLOAD_QD: bool = False          # set by --download-qd
 
 
 def drive_output_dir():
@@ -430,6 +433,28 @@ def bin_proba_v(raw, cfg):
 # =============================================================================
 # SECTION 4 - Lm AND L* ALONG THE PROBA-V ORBIT
 # =============================================================================
+_TASK = None                                # function run by the workers (inherited by fork)
+
+
+def _run_task(i):
+    return _TASK(i)
+
+
+def run_chunks(task, n, jobs):
+    """
+    Yield task(0), task(1), ..., task(n-1), in this order.  With jobs > 1 the
+    chunks are computed by `jobs` processes; the result of each chunk is the same.
+    """
+    global _TASK
+    if jobs <= 1 or n <= 1:
+        yield from map(task, range(n))
+        return
+    _TASK = task
+    spacepy.config["ncpus"] = 1             # the chunks are the parallel unit, not IRBEM
+    with multiprocessing.get_context("fork").Pool(min(jobs, n)) as pool:
+        yield from pool.imap(_run_task, range(n))
+
+
 def recover_lost_lm(Lm, t, xyz, cfg, mcfg, ext):
     """
     IRBEM returns a NEGATIVE Lm when the field line is closed but the particle
@@ -445,8 +470,10 @@ def recover_lost_lm(Lm, t, xyz, cfg, mcfg, ext):
     lost = np.zeros(len(Lm), dtype=bool)
     todo = np.where(~np.isfinite(Lm))[0]
     irb, spc, spt = _irbem()
-    for i0 in range(0, len(todo), cfg.CHUNK):
-        idx = todo[i0:i0 + cfg.CHUNK]
+    chunks = [todo[i0:i0 + cfg.CHUNK] for i0 in range(0, len(todo), cfg.CHUNK)]
+
+    def task(k):
+        idx = chunks[k]
         when = [t[i] for i in idx]
         key = dict(kind="probav_lm_signed_v1", ext=str(ext), alpha=float(cfg.LSTAR_ALPHA_DEG),
                    t=hashlib.sha1("".join(w.isoformat() for w in when).encode()).hexdigest(),
@@ -460,9 +487,13 @@ def recover_lost_lm(Lm, t, xyz, cfg, mcfg, ext):
             return np.asarray(out["Lm"], dtype=float).reshape(len(idx), -1)[:, 0]
 
         try:
-            v = disk_cache(mcfg, key, _calc)
+            return disk_cache(mcfg, key, _calc)
         except Exception as err:
             warnings.warn(f"get_Lm failed for {len(idx)} points ({type(err).__name__}: {err}).")
+            return None
+
+    for idx, v in zip(chunks, run_chunks(task, len(chunks), cfg.JOBS)):
+        if v is None:
             continue
         ok = np.isfinite(v) & (v != 0) & (np.abs(v) <= 50)      # IRBEM fill = -1e31
         Lm[idx[ok]] = np.abs(v[ok])
@@ -499,8 +530,10 @@ def add_lstar(df, cfg, mcfg):
     print(f"Computing L*/Lm ({lstar_field_label(mcfg)}, alpha = {cfg.LSTAR_ALPHA_DEG:g} deg) "
           f"for {n} points in {n_chunks} chunks of {cfg.CHUNK}...")
 
-    for k, i0 in enumerate(range(0, n, cfg.CHUNK)):
-        sl = slice(i0, min(n, i0 + cfg.CHUNK))
+    slices = [slice(i0, min(n, i0 + cfg.CHUNK)) for i0 in range(0, n, cfg.CHUNK)]
+
+    def task(k):
+        sl = slices[k]
         # kind changed to *_v2: the cache of v1 holds only L* (1-D arrays)
         key = dict(kind="probav_lstar_v2", t0=t[sl][0].isoformat(), n=int(sl.stop - sl.start),
                    ext=str(ext), alpha=float(cfg.LSTAR_ALPHA_DEG),
@@ -527,10 +560,14 @@ def add_lstar(df, cfg, mcfg):
             return np.column_stack(cols)
 
         try:
-            L[sl] = disk_cache(mcfg, key, _calc)
+            return disk_cache(mcfg, key, _calc)
         except Exception as err:
             warnings.warn(f"L* chunk {k + 1}/{n_chunks} failed ({type(err).__name__}: {err}); "
                           "NaN for these points.")
+            return np.nan
+
+    for k, values in enumerate(run_chunks(task, n_chunks, cfg.JOBS)):
+        L[slices[k]] = values
         el = time.time() - t_start
         print(f"  chunk {k + 1}/{n_chunks} done, {el:.0f} s elapsed", flush=True)
 
@@ -730,6 +767,12 @@ def parse_args(cfg):
     p.add_argument("--model", help="external field model (T89, T96, T01, T01STORM, T05)")
     p.add_argument("--bin-s", type=int, help="time bin of the DataFrame, seconds")
     p.add_argument("--output", help="output file name")
+    p.add_argument("--output-dir", help="folder of the figures and CSV (OUTPUT_DIR)")
+    p.add_argument("--qd-dir", help="folder of the Qin-Denton files (QD_DIR)")
+    p.add_argument("--cache-dir", help="folder of the L cache (CACHE_DIR)")
+    p.add_argument("--jobs", type=int, help="processes for the L calculation (Linux only)")
+    p.add_argument("--download-qd", action="store_true",
+                   help="only download the Qin-Denton files of the period, then stop")
     p.add_argument("--no-diag", action="store_true", help="do not make the validity map")
     p.add_argument("--no-show", action="store_true", help="do not open the figure window")
     a, _unknown = p.parse_known_args()      # ignores extra args (Jupyter/Spyder)
@@ -753,6 +796,16 @@ def parse_args(cfg):
         cfg = replace(cfg, BIN_S=a.bin_s)
     if a.output:
         cfg = replace(cfg, OUTPUT=a.output)
+    if a.output_dir:
+        cfg = replace(cfg, OUTPUT_DIR=a.output_dir)
+    if a.qd_dir:
+        cfg = replace(cfg, QD_DIR=a.qd_dir)
+    if a.cache_dir:
+        cfg = replace(cfg, CACHE_DIR=a.cache_dir)
+    if a.jobs:
+        cfg = replace(cfg, JOBS=a.jobs)
+    if a.download_qd:
+        cfg = replace(cfg, ONLY_DOWNLOAD_QD=True)
     if a.no_diag:
         cfg = replace(cfg, DIAG=False)
     if a.no_show:
@@ -760,10 +813,31 @@ def parse_args(cfg):
     return cfg
 
 
+def download_qd_period(cfg, mcfg):
+    """
+    Download the Qin-Denton files of [START, END), plus one day before and after
+    (used in the interpolation near midnight).  Files already saved are kept.
+    """
+    day = datetime(cfg.START.year, cfg.START.month, cfg.START.day) - timedelta(days=1)
+    n, missing = 0, []
+    while day < cfg.END + timedelta(days=1):
+        try:
+            download_qd_day(mcfg, day)
+            n += 1
+        except Exception as err:
+            missing.append(f"{day:%Y-%m-%d}")
+            print(f"  {day:%Y-%m-%d}: {type(err).__name__}: {err}")
+        day += timedelta(days=1)
+    print(f"Qin-Denton: {n} days saved in {Path(mcfg.QD_DIR).resolve()}, {len(missing)} missing"
+          + (": " + " ".join(missing) if missing else ""))
+
+
 def main():
     cfg = parse_args(Config())
     mcfg = MapConfig(EXTERNAL_MODEL=cfg.EXTERNAL_MODEL, LSTAR_FIELD=cfg.LSTAR_FIELD,
                      QD_DIR=cfg.QD_DIR, CACHE_DIR=cfg.CACHE_DIR)
+    if cfg.ONLY_DOWNLOAD_QD:
+        return download_qd_period(cfg, mcfg)
     lstar_ext_model(mcfg)                   # validates LSTAR_FIELD before any work
     field_label = lstar_field_label(mcfg)
     axis_info(cfg, field_label)             # validates L_AXIS before any work

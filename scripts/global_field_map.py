@@ -719,15 +719,17 @@ def disk_cache(cfg, key, compute):
     describes the calculation (date, model, grid...).  If the same key was
     computed before, the pickled result is returned instead of recomputing.
     """
-    Path(cfg.CACHE_DIR).mkdir(exist_ok=True)
+    Path(cfg.CACHE_DIR).mkdir(parents=True, exist_ok=True)
     name = hashlib.sha1(json.dumps(key, sort_keys=True, default=str).encode()).hexdigest()[:16]
     f = Path(cfg.CACHE_DIR) / f"{name}.pkl"
     if f.exists():
         with open(f, "rb") as fh:
             return pickle.load(fh)
     result = compute()
-    with open(f, "wb") as fh:
+    tmp = f.with_suffix(f".{os.getpid()}.part")     # an interrupted run never leaves half a file
+    with open(tmp, "wb") as fh:
         pickle.dump(result, fh)
+    os.replace(tmp, f)
     return result
 
 
