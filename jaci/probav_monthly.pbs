@@ -1,0 +1,16 @@
+#!/bin/bash
+# Arquivos mensais e mapas do PROBA-V/EPT, um mês por processo.
+# Enviar de dentro da pasta do repositório, em /p:
+#   qsub -v FIRST=2015-03,LAST=2015-03 jaci/probav_monthly.pbs     # teste com 1 mês
+#   qsub -v FIRST=2013-06,LAST=2026-12 jaci/probav_monthly.pbs     # todos
+#PBS -N probav_monthly
+#PBS -q pesqmini
+#PBS -l select=1:ncpus=64
+#PBS -l place=scatter:excl
+#PBS -l walltime=00:30:00
+#PBS -j oe
+
+cd "$PBS_O_WORKDIR" || exit 1
+source jaci/env.sh
+echo "$(date)  $(hostname)  ${FIRST:?defina FIRST=AAAA-MM} a ${LAST:=$FIRST}"
+time python scripts/probav_monthly.py "$FIRST" "$LAST" --jobs 64
