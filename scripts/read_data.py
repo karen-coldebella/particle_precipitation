@@ -24,8 +24,11 @@ from matplotlib.patheffects import Stroke, Normal
 import cartopy.mpl.geoaxes
 
 from pathlib import Path
+from datetime import date
 import calendar
 import sys
+
+from probav_download import get_file
 
 # ========================
 # TAMANHO DAS FONTES (mude aqui para todos os plots)
@@ -132,20 +135,18 @@ storm_num = "storm201503"
 # Caminhos de cada computador (Dell G15 = Windows, MacBook = macOS)
 if sys.platform == "win32":
     PROJECT_DIR = Path("C:/Users/karen/Programas/particle_precipitation")
-    PATH = PROJECT_DIR / "data" / "probaV"
     FIG_PATH = PROJECT_DIR / "figures"
-
-    def ept_file(year, month, day):
-        return (PATH / f"probaV{year:04d}" / f"probaV{year:04d}{month:02d}"
-                / f"PROBAV_EPT_{year:04d}{month:02d}{day:02d}_L1d.dat")
 else:
     PROJECT_DIR = Path("/Users/karen/Projects/particle_precipitation")
-    PATH = PROJECT_DIR / "scripts" / "PROBAV_EPT"
     FIG_PATH = PROJECT_DIR / "scripts" / "figures"
 
-    def ept_file(year, month, day):
-        return (PATH / f"{year:04d}{month:02d}"
-                / f"PROBAV_EPT_{year:04d}{month:02d}{day:02d}_L1d.dat.gz")
+
+def ept_file(year, month, day):
+    """Arquivo L1d do dia; se não estiver salvo, baixa do portal da ESA."""
+    path = get_file(date(year, month, day))
+    if path is None:
+        raise FileNotFoundError(f"Sem dados do PROBA-V em {year:04d}-{month:02d}-{day:02d}.")
+    return path
 
 # Controle de qualidade dos elétrons: medidas com e-Chi2 >= E_CHI2_MAX (ajuste
 # do espectro ruim) são descartadas nas séries temporais. None = sem corte.

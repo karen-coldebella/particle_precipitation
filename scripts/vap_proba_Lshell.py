@@ -113,6 +113,7 @@ from matplotlib.lines import Line2D
 import spacepy, spacepy.time   # garante o spacepy.rc completo antes de qualquer worker
 
 # Reused from the map script (same folder).
+from probav_download import get_file
 from global_field_map import (Config as MapConfig, get_omnivals, _irbem, disk_cache,
                               lstar_ext_model, lstar_field_label, RE_KM)
 
@@ -321,16 +322,18 @@ def rbsp_label(inst, energy_kev):
 # SECTION 2 - FIND AND READ PROBA-V/EPT L1d FILES (local)
 # =============================================================================
 def get_day_file(cfg, day):
-    """Local path of the L1d file of `day` (gz or plain text), or None."""
+    """
+    Path of the L1d file of `day` (gz or plain text), or None (day skipped).
+    Looks in PROBAV_DIR, then in the Google Drive folder; if it is in neither, it
+    is downloaded from the ESA portal (see probav_download.py).
+    """
     base = Path(cfg.PROBAV_DIR).expanduser()
     name = f"PROBAV_EPT_{day:%Y%m%d}_L1d.dat"
     for folder in (base / f"{day:%Y%m}", base):
         for cand in (folder / (name + ".gz"), folder / name):
             if cand.exists() and cand.stat().st_size > 0:
                 return cand
-    warnings.warn(f"{day:%Y-%m-%d}: file '{name}[.gz]' not found in "
-                  f"'{base / f'{day:%Y%m}'}': day skipped.")
-    return None
+    return get_file(day)
 
 
 _HEADER_PRINTED = False

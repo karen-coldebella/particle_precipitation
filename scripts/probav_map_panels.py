@@ -6,6 +6,7 @@ Sem corte em e-Chi2: todos os pontos com fluxo > 0 são mostrados.
 #%%
 import calendar
 import sys
+from datetime import date
 from pathlib import Path
 
 import cartopy.crs as ccrs
@@ -15,6 +16,8 @@ import numpy as np
 import pyIGRF14 as pyIGRF
 from cartopy.mpl.gridliner import LATITUDE_FORMATTER, LONGITUDE_FORMATTER
 from matplotlib.colors import LinearSegmentedColormap, LogNorm
+
+from probav_download import get_file
 
 # ---- configuração ----
 year, month = 2015, 6
@@ -29,10 +32,7 @@ COL_FLUX, COL_LON, COL_LAT = 9, 72, 73        # e-fl-00 (500-600 keV), Long, Lat
 if sys.platform == "win32":
     PROJECT_DIR = Path("C:/Users/karen/Programas/particle_precipitation")
     FIG_PATH = PROJECT_DIR / "figures"
-    EPT_DIR = PROJECT_DIR / "data" / "probaV" / f"probaV{year}" / f"probaV{year}{month:02d}"
-    EXT = "dat"
 else:
-    PROJECT_DIR = Path("/Users/karen/Projects/particle_precipitation")
     # figuras no Google Drive; o "*" evita escrever o e-mail da conta no código
     drive = list((Path.home() / "Library" / "CloudStorage").glob(
         "GoogleDrive-*/Meu Drive/ParticlePrecipitation-Results/figures"))
@@ -41,14 +41,13 @@ else:
             f"Esperava 1 pasta de figuras no Google Drive, encontrei {len(drive)}. "
             "O Google Drive está aberto?")
     FIG_PATH = drive[0] / "probav_map_panels"
-    EPT_DIR = PROJECT_DIR / "scripts" / "PROBAV_EPT" / f"{year}{month:02d}"
-    EXT = "dat.gz"
 
 
 def read_period(day1, day2):
-    """Longitude, latitude e fluxo de todos os dias do período."""
-    files = [EPT_DIR / f"PROBAV_EPT_{year}{month:02d}{d:02d}_L1d.{EXT}"
-             for d in range(day1, day2 + 1)]
+    """Longitude, latitude e fluxo de todos os dias do período (baixa os que faltam)."""
+    files = [get_file(date(year, month, d)) for d in range(day1, day2 + 1)]
+    if None in files:
+        raise FileNotFoundError(f"Faltam dias do PROBA-V entre {day1} e {day2} de {year}-{month:02d}.")
     return np.vstack([np.loadtxt(f, skiprows=25, usecols=(COL_LON, COL_LAT, COL_FLUX))
                       for f in files]).T
 

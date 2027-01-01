@@ -48,7 +48,6 @@ Required packages: numpy, pandas, matplotlib, cartopy.  All times are UTC.
 import argparse
 import gzip
 import io
-import warnings
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -60,6 +59,8 @@ import matplotlib.pyplot as plt
 from matplotlib.colors import LogNorm
 import cartopy.crs as ccrs
 import cartopy.feature as cfeature
+
+from probav_download import get_file
 
 
 #%%
@@ -135,8 +136,7 @@ def day_file(cfg, day):
         for cand in (folder / (name + ".gz"), folder / name):
             if cand.exists() and cand.stat().st_size > 0:
                 return cand
-    warnings.warn(f"{day:%Y-%m-%d}: '{name}[.gz]' not found in {base}: day skipped.")
-    return None
+    return get_file(day)        # Google Drive, or download from the ESA portal
 
 
 def read_day(path, cfg):

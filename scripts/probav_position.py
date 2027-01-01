@@ -42,6 +42,8 @@ from datetime import datetime, timedelta
 
 from pyspedas.cotrans_tools.cotrans import cotrans
 
+from probav_download import get_file
+
 #%%
 # =============================================================================
 # USER SETTINGS
@@ -224,6 +226,10 @@ def read_proba_data(
             / month_folder
             / file_name
         )
+
+        # Not in DATA_DIR: look for the .dat.gz or download it from the ESA portal
+        if not file_path.exists():
+            file_path = get_file(current_date) or file_path
 
         print(f"Reading: {file_path}")
 
