@@ -2016,10 +2016,3 @@ def main():
 
 if __name__ == "__main__":
     main()
-
-# %%
-
-
-# %%
-
-### plots van allen e proba, mas ao invés de L*, vamos plotar L

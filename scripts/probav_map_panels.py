@@ -3,6 +3,7 @@ Mapas globais PROBA-V/EPT de elétrons 500-600 keV em dois painéis, (a) e (b),
 com a mesma escala e uma única barra de cores. Mesmo estilo do read_data.py.
 Sem corte em e-Chi2: todos os pontos com fluxo > 0 são mostrados.
 """
+#%%
 import calendar
 import sys
 from pathlib import Path
@@ -17,8 +18,9 @@ from matplotlib.colors import LinearSegmentedColormap, LogNorm
 
 # ---- configuração ----
 year, month = 2015, 6
-PANELS = [("(a)", 15, 20), ("(b)", 21, 26)]   # rótulo, primeiro dia, último dia
+PANELS = [("(a)", 14, 20), ("(b)", 21, 27)]   # rótulo, primeiro dia, último dia
 VMIN, VMAX = 1e0, 1e7
+ALT_KM = 820   # altitude do equador magnético (IGRF): a da órbita do PROBA-V
 FS, FS_TITLE = 20, 24
 
 # colunas do arquivo L1d (contando do zero)
@@ -31,7 +33,14 @@ if sys.platform == "win32":
     EXT = "dat"
 else:
     PROJECT_DIR = Path("/Users/karen/Projects/particle_precipitation")
-    FIG_PATH = PROJECT_DIR / "scripts" / "figures"
+    # figuras no Google Drive; o "*" evita escrever o e-mail da conta no código
+    drive = list((Path.home() / "Library" / "CloudStorage").glob(
+        "GoogleDrive-*/Meu Drive/ParticlePrecipitation-Results/figures"))
+    if len(drive) != 1:
+        raise FileNotFoundError(
+            f"Esperava 1 pasta de figuras no Google Drive, encontrei {len(drive)}. "
+            "O Google Drive está aberto?")
+    FIG_PATH = drive[0] / "probav_map_panels"
     EPT_DIR = PROJECT_DIR / "scripts" / "PROBAV_EPT" / f"{year}{month:02d}"
     EXT = "dat.gz"
 
@@ -44,7 +53,7 @@ def read_period(day1, day2):
                       for f in files]).T
 
 
-def magnetic_equator(alt_km=100):
+def magnetic_equator(alt_km=ALT_KM):
     """Latitude onde a inclinação do IGRF é mais próxima de zero."""
     lons, lats = np.arange(-180, 181, 1.0), np.arange(-30, 30.01, 0.25)
     date = year + (month - 0.5) / 12
@@ -90,7 +99,7 @@ cb = fig.colorbar(sc, cax=cax, orientation="horizontal")
 cb.ax.tick_params(labelsize=FS)
 cb.set_label(r"PROBA-V/EPT e$^-$ 500–600 keV flux "
              r"[MeV$^{-1}$ cm$^{-2}$ s$^{-1}$ sr$^{-1}$]", fontsize=FS)
-fig.legend([line], ["IGRF magnetic equator (100 km)"], loc="center left",
+fig.legend([line], [f"IGRF magnetic equator ({ALT_KM} km)"], loc="center left",
            bbox_to_anchor=(0.735, 0.165), fontsize=FS - 2, frameon=False)
 
 FIG_PATH.mkdir(exist_ok=True)
@@ -99,3 +108,5 @@ for ext in ("png", "pdf"):
     fig.savefig(FIG_PATH / f"{stem}.{ext}", dpi=300, bbox_inches="tight")
     print("salvo:", FIG_PATH / f"{stem}.{ext}")
 plt.show()
+
+# %%

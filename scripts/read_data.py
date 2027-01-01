@@ -128,7 +128,7 @@ def add_zebra_frame(ax, lw=2, crs="pcarree", zorder=None):
 # incl, euator, magnt = calculateMag(xspace, yspace, 2024., 100)
   # Print each line (or process it as needed)
 # %%
-storm_num = "storm1"
+storm_num = "storm201503"
 # Caminhos de cada computador (Dell G15 = Windows, MacBook = macOS)
 if sys.platform == "win32":
     PROJECT_DIR = Path("C:/Users/karen/Programas/particle_precipitation")
@@ -152,11 +152,11 @@ else:
 E_CHI2_MAX = 10.0
 
 year = 2015
-month = 6
+month = 3
 
 
-day1 = 21
-day2 = 26
+day1 = 11
+day2 = 16
 datas = []
 
 columns = ['Y', 'M', 'D', 'H', 'MI', 'S', 'mS', 'AMJD', 'FLAG', 'e-fl-00', 'e-fl-01', 'e-fl-02', 'e-fl-03', 
@@ -285,14 +285,15 @@ gl.ylabel_style = {'size': FS_MAP}
 sc = ax.scatter(longitudes, latitudes, c=values, 
                 cmap=mycmap, norm=LogNorm(vmin=1e0, vmax=1e7), s=4, alpha=0.8)
 
-# Equador magnético (IGRF, 100 km): só precisa da faixa de latitudes perto do equador,
+# Equador magnético (IGRF) na altitude da órbita do PROBA-V: só precisa da faixa de latitudes perto do equador,
 # o que deixa o cálculo bem mais rápido do que a grade global
 xspace = np.arange(-180, 181, 1.0)
 yspace = np.arange(-30, 30.01, 0.25)
 decimal_year = year + (month - 0.5) / 12
-incl, euator, magnt = calculateMag(xspace, yspace, decimal_year, 100)
+ALT_KM = 820  # altitude do PROBA-V [km]
+incl, euator, magnt = calculateMag(xspace, yspace, decimal_year, ALT_KM)
 ax.plot(xspace, euator, color="#0050d0", linewidth=3, zorder=6,
-        label="IGRF magnetic equator (100 km)", transform=ccrs.PlateCarree())
+        label=f"IGRF magnetic equator ({ALT_KM} km)", transform=ccrs.PlateCarree())
 # legenda fora do mapa (acima dos rótulos de longitude) para não cobrir os dados
 ax.legend(loc='lower center', bbox_to_anchor=(0.5, 1.07), fontsize=FS_MAP, frameon=False)
 
@@ -433,7 +434,7 @@ for col in ['e_0', 'e_1', 'e_2']:
     )
 
 ax1.set_yscale('log', nonpositive='mask')
-ax1.set_ylabel(r'e flux [$\mathrm{MeV^{-1}\,cm^{-2}\,s^{-1}\,sr^{-1}}$]')
+ax1.set_ylabel('e$^-$ flux\n' r'[$\mathrm{MeV^{-1}\,cm^{-2}\,s^{-1}\,sr^{-1}}$]')
 
 ax1.grid(True, which='major', linestyle='-', alpha=0.3)
 
@@ -454,8 +455,8 @@ for col in ['p_0', 'p_1', 'p_2']:
     )
 
 ax2.set_yscale('log', nonpositive='mask')
-ax2.set_ylabel(r'p flux [$\mathrm{MeV^{-1}\,cm^{-2}\,s^{-1}\,sr^{-1}}$]')
-ax2.set_xlabel('Time')
+ax2.set_ylabel('p$^+$ flux\n' r'[$\mathrm{MeV^{-1}\,cm^{-2}\,s^{-1}\,sr^{-1}}$]')
+ax2.set_xlabel(f'Time ({year})')
 
 ax2.grid(True, which='major', linestyle='-', alpha=0.3)
 
@@ -469,6 +470,13 @@ ax2_leg.legend(
 # AJUSTES FINAIS
 # ========================
 plt.subplots_adjust(right=0.85)
+
+# datas curtas no eixo x (ex.: 17 Mar), com no máximo ~8 marcas
+day_step = max(1, int(np.ceil((day2 - day1 + 1) / 8)))
+ax2.xaxis.set_major_locator(mdates.DayLocator(interval=day_step))
+ax2.xaxis.set_major_formatter(mdates.DateFormatter('%d %b'))
+ax1.tick_params(labelbottom=False)  # os dois painéis têm o mesmo eixo x
+fig.align_ylabels([ax1, ax2])
 
 FIG_PATH.mkdir(exist_ok=True)
 
