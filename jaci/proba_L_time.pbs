@@ -3,7 +3,7 @@
 # Enviar de dentro da pasta do repositório, em /p:
 #   qsub -v FIRST=2015-03 jaci/proba_L_time.pbs                                     # teste com 1 mês
 #   qsub -q pesqhigh -l walltime=06:00:00 -v FIRST=2013-06,LAST=2019-12 jaci/proba_L_time.pbs
-# Meses com figura pronta são pulados, e o L já calculado fica guardado: se o tempo
+# Meses com figura pronta são pulados (FORCE=1 refaz), e o L já calculado fica guardado: se o tempo
 # acabar, basta enviar de novo.
 #PBS -N proba_L_time
 #PBS -q pesqmini
@@ -25,14 +25,14 @@ for ((m = 10#${FIRST%-*} * 12 + 10#${FIRST#*-} - 1; m <= 10#${LAST%-*} * 12 + 10
     months+=("$(printf '%04d-%02d' $((m / 12)) $((m % 12 + 1)))")
 done
 at_once=$((${#months[@]} < 8 ? ${#months[@]} : 8))      # meses ao mesmo tempo
-export JOBS=$((CORES / at_once))                        # processos por mês
+export FORCE JOBS=$((CORES / at_once))                        # processos por mês
 
 run_month() {
     local start="$1-01" end fig log t0=$SECONDS
     end=$(date -d "$start +1 month" +%F)
     fig="$LTIME_OUT/probav_ept_lm_${start//-/}_${end//-/}.png"
     log="$LTIME_LOGS/$1.log"
-    [ -s "$fig" ] && { echo "$1: já estava pronto"; return; }
+    [ -z "$FORCE" ] && [ -s "$fig" ] && { echo "$1: já estava pronto"; return; }
     if python scripts/proba_Lstar_L.py --start "$start" --end "$end" --jobs "$JOBS" --no-show \
         --output-dir "$LTIME_OUT" --qd-dir "$QD_DIR" --cache-dir "$LTIME_CACHE" > "$log" 2>&1
     then echo "$1: pronto em $((SECONDS - t0)) s. $(grep 'Lm valid for' "$log" | xargs)"

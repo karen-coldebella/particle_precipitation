@@ -151,9 +151,12 @@ class Config:
     FLAG_OK: Optional[tuple] = None
     # Mask the quantized floor flux: the most frequent flux value of a channel
     # (e.g. 165.0) when it is shared by more than FLOOR_FRAC of the valid
-    # samples and is <= the channel median.  Everything <= that value -> NaN.
+    # samples and is <= FLOOR_MED_MAX x the channel median (at 2400-8000 keV, and
+    # in quiet months, the median itself is at the floor).  Everything <= that
+    # value -> NaN.
     MASK_FLOOR: bool = True
     FLOOR_FRAC: float = 0.01
+    FLOOR_MED_MAX: float = 2.0
     # Keep only samples whose local pitch angle (folded to 0-90 deg) is inside
     # (min, max).  None = keep all.  L* below is computed for LOCALLY MIRRORING
     # particles (see LSTAR_ALPHA_DEG), so (60, 90) keeps the consistent samples.
@@ -188,9 +191,18 @@ class Config:
     L_MAX: float = 6.0
     L_BIN: float = 0.2                      # GRID: L bin
     CMAP: str = "jet"
-    # Color range: None = each panel has its own; a number = same limit in all panels
-    VMIN: Optional[float] = None            # None = 1st percentile of each panel
-    VMAX: Optional[float] = None            # None = 99.5th percentile of each panel
+    # Color range of each channel, the same in every figure, so that months can be
+    # compared (arrows on the color bar = values outside the range are saturated).
+    # None = each figure uses its own 1st-99.5th percentiles.
+    FLUX_RANGE: Optional[tuple] = ((2e2, 2e6),      # 500-600 keV
+                                   (1e2, 2e5),      # 600-700 keV
+                                   (1e2, 1e5),      # 700-800 keV
+                                   (1e2, 5e4),      # 800-1000 keV
+                                   (1e0, 2e3),      # 1000-2400 keV
+                                   (3e-1, 1e1))     # 2400-8000 keV
+    VMIN: Optional[float] = None            # a number = same limit in all panels
+    VMAX: Optional[float] = None
+    DST_RANGE: Optional[tuple] = (-250, 100)        # nT, same axis in every figure (Kp: 0-9)
     FONTSIZE: float = 18                    # all texts of the figures (title/energies: +2)
     GEOMAG_PANEL: bool = True               # last panel: Dst (left axis) and Kp (right axis)
     # empty = Google Drive: .../ParticlePrecipitation-Results/figures/proba_Lstar_L
@@ -355,7 +367,7 @@ def mask_quantized_floor(df, cfg):
         common = {float(k): int(n) for k, n in vc.head(3).items()}
         print(f"  {lab}: most frequent fluxes {common}  (top = {100 * frac:.1f}% of "
               f"{len(v)} valid samples, median = {med:.4g})")
-        if cfg.MASK_FLOOR and frac > cfg.FLOOR_FRAC and top <= med:
+        if cfg.MASK_FLOOR and frac > cfg.FLOOR_FRAC and top <= cfg.FLOOR_MED_MAX * med:
             sel = df[c] <= top * (1.0 + 1e-6)
             print(f"    -> floor {top:g} detected: {int(sel.sum())} samples <= floor masked")
             df.loc[sel, c] = np.nan
@@ -679,7 +691,9 @@ def plot_L_time(df, cfg, field_label, geomag=None):
     cmap = plt.get_cmap(cfg.CMAP).copy()
     cmap.set_bad("0.88")
 
-    for ax, (label, _col) in zip(axes, cfg.CHANNELS):
+    if cfg.FLUX_RANGE is not None and len(cfg.FLUX_RANGE) != n:
+        raise ValueError(f"FLUX_RANGE has {len(cfg.FLUX_RANGE)} ranges for {n} CHANNELS.")
+    for i, (ax, (label, _col)) in enumerate(zip(axes, cfg.CHANNELS)):
         fcol = ch_name(label)
         d = df[[ycol, fcol]].dropna()
         d = d[(d[ycol] >= cfg.L_MIN) & (d[ycol] <= cfg.L_MAX)]
@@ -694,8 +708,9 @@ def plot_L_time(df, cfg, field_label, geomag=None):
             ax.text(0.5, 0.5, "no data", transform=ax.transAxes, ha="center", va="center")
             continue
         fin = d[fcol].to_numpy(float)
-        vmin = cfg.VMIN if cfg.VMIN is not None else np.nanpercentile(fin, 1)
-        vmax = cfg.VMAX if cfg.VMAX is not None else np.nanpercentile(fin, 99.5)
+        lo, hi = cfg.FLUX_RANGE[i] if cfg.FLUX_RANGE else np.nanpercentile(fin, [1, 99.5])
+        vmin = cfg.VMIN if cfg.VMIN is not None else lo
+        vmax = cfg.VMAX if cfg.VMAX is not None else hi
         if not vmax > vmin:
             vmin, vmax = fin.min() / 2, fin.max() * 2
         norm = LogNorm(vmin=vmin, vmax=vmax)
@@ -709,12 +724,16 @@ def plot_L_time(df, cfg, field_label, geomag=None):
             x = mdates.date2num(edges_t)
             pc = ax.pcolormesh(x, edges_L, np.ma.masked_invalid(Z), cmap=cmap,
                                norm=norm, shading="flat")
-        cb = fig.colorbar(pc, ax=ax, pad=0.01)
+        cb = fig.colorbar(pc, ax=ax, pad=0.01, extend="both" if cfg.FLUX_RANGE else "neither")
         cb.set_label("Electron flux\n[cm$^{-2}$ s$^{-1}$ sr$^{-1}$ MeV$^{-1}$]")
         ax.grid(alpha=0.25, lw=0.4)
 
     if geomag is not None:
         plot_geomag(axes[-1], *geomag)
+        if cfg.DST_RANGE is not None:
+            axes[-1].set_ylim(cfg.DST_RANGE)
+            if geomag[0].min() < cfg.DST_RANGE[0] or geomag[0].max() > cfg.DST_RANGE[1]:
+                warnings.warn(f"Dst outside DST_RANGE {cfg.DST_RANGE}: the line is cut.")
 
     axes[-1].xaxis_date()
     loc = mdates.AutoDateLocator()
