@@ -103,6 +103,9 @@ def find_file(day, legacy=True):
 # =============================================================================
 # LOGIN
 # =============================================================================
+_typed = None      # login digitado no Linux: só na memória, para renovar a sessão sem perguntar de novo
+
+
 def read_credentials():
     """(e-mail, senha) guardados no chaveiro, ou None. No Linux, pergunta no terminal."""
     if sys.platform == "darwin":
@@ -114,11 +117,12 @@ def read_credentials():
             return None
         return user.group(1), secret.stdout.rstrip("\n")
     if sys.platform != "win32":
-        if not sys.stdin.isatty():          # dentro de um job não há quem digite
-            return None
-        import getpass
-        user = input("E-mail da conta ESA Space Weather: ").strip()
-        return user, getpass.getpass("Senha (não aparece e não fica guardada): ")
+        global _typed
+        if _typed is None and sys.stdin.isatty():       # dentro de um job não há quem digite
+            import getpass
+            user = input("E-mail da conta ESA Space Weather: ").strip()
+            _typed = user, getpass.getpass("Senha (não aparece e não fica guardada): ")
+        return _typed
     import keyring
     cred = keyring.get_credential(KEYCHAIN_SERVICE, None)
     return (cred.username, cred.password) if cred else None
