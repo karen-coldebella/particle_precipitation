@@ -598,7 +598,8 @@ def qd_omnivals(cfg, ticks):
     t, data = t[order], data[order]
     t, keep = np.unique(t, return_index=True)
     data = data[keep]
-    if tt.min() < t[0] or tt.max() > t[-1]:
+    # files go from 00:00 to 23:59: the last minute of the last day uses the 23:59 values
+    if tt.min() < t[0] or tt.max() >= t[-1] + 60:
         raise ValueError("Requested times fall outside the downloaded Qin-Denton data.")
 
     od = {name: np.interp(tt, t, data[:, col]) for name, col in QD_COLUMNS.items()}
