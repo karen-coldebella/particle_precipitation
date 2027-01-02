@@ -2,9 +2,9 @@
 # Gráficos mensais de L x tempo do PROBA-V/EPT (scripts/proba_Lstar_L.py).
 # Enviar de dentro da pasta do repositório, em /p:
 #   qsub -v FIRST=2015-03 jaci/proba_L_time.pbs                                     # teste com 1 mês
-#   qsub -q pesqhigh -l walltime=06:00:00 -v FIRST=2013-06,LAST=2019-12 jaci/proba_L_time.pbs
-# CHI2=2 usa só medidas com e-Chi2 < 2 (padrão: 10) e salva em outra pasta, proba_Lstar_L_chi2_2:
-#   qsub -v FIRST=2015-03,CHI2=2 jaci/proba_L_time.pbs
+#   qsub -q pesqhigh -l walltime=06:00:00 -v FIRST=2014-12,LAST=2017-06 jaci/proba_L_time.pbs
+# Saídas: data/probaV_tratado (fluxo limpo, 1 valor por minuto) e results/proba_L_tratado
+# (tabelas = o mesmo com o L; figuras; logs).
 # Meses com figura pronta são pulados (FORCE=1 refaz), e o L já calculado fica guardado: se o tempo
 # acabar, basta enviar de novo.
 #PBS -N proba_L_time
@@ -16,9 +16,7 @@
 
 cd "$PBS_O_WORKDIR" || exit 1
 source jaci/env.sh
-export CHI2=${CHI2:-10}
-[ "$CHI2" != 10 ] && export LTIME_OUT="${LTIME_OUT}_chi2_$CHI2"
-export MPLBACKEND=Agg LTIME_LOGS="$LTIME_OUT/logs"
+export MPLBACKEND=Agg LTIME_LOGS="$LTIME_TRATADO/logs"
 mkdir -p "$LTIME_LOGS"
 CORES=${CORES:-256}                       # núcleos usados no nó
 echo "$(date)  $(hostname)  ${FIRST:?defina FIRST=AAAA-MM} a ${LAST:=$FIRST}"
@@ -33,12 +31,12 @@ export FORCE JOBS=$((CORES / at_once))                        # processos por m�
 run_month() {
     local start="$1-01" end fig log t0=$SECONDS
     end=$(date -d "$start +1 month" +%F)
-    fig="$LTIME_OUT/probav_ept_lm_${start//-/}_${end//-/}.png"
+    fig="$LTIME_TRATADO/figuras/probav_ept_lm_${start//-/}_${end//-/}.png"
     log="$LTIME_LOGS/$1.log"
     [ -z "$FORCE" ] && [ -s "$fig" ] && { echo "$1: já estava pronto"; return; }
     # configuração do SpacePy separada por mês: ele a regrava sempre que abre, e dois meses juntos colidem
-    if SPACEPY="$SPACEPY/$1" python scripts/proba_Lstar_L.py --start "$start" --end "$end" --jobs "$JOBS" --chi2-max "$CHI2" --no-show \
-        --output-dir "$LTIME_OUT" --qd-dir "$QD_DIR" --cache-dir "$LTIME_CACHE" > "$log" 2>&1
+    if SPACEPY="$SPACEPY/$1" python scripts/proba_Lstar_L.py --start "$start" --end "$end" --jobs "$JOBS" --no-show \
+        --output-dir "$LTIME_TRATADO/figuras" --table-dir "$LTIME_TRATADO/tabelas" --treated-dir "$PROBAV_TRATADO" --qd-dir "$QD_DIR" --cache-dir "$LTIME_CACHE" > "$log" 2>&1
     then echo "$1: pronto em $((SECONDS - t0)) s. $(grep 'Lm valid for' "$log" | xargs)"
     else echo "$1: ERRO, veja $log: $(tail -1 "$log")"; fi
 }
