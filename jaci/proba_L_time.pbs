@@ -3,6 +3,8 @@
 # Enviar de dentro da pasta do repositório, em /p:
 #   qsub -v FIRST=2015-03 jaci/proba_L_time.pbs                                     # teste com 1 mês
 #   qsub -q pesqhigh -l walltime=06:00:00 -v FIRST=2013-06,LAST=2019-12 jaci/proba_L_time.pbs
+# CHI2=2 usa só medidas com e-Chi2 < 2 (padrão: 10) e salva em outra pasta, proba_Lstar_L_chi2_2:
+#   qsub -v FIRST=2015-03,CHI2=2 jaci/proba_L_time.pbs
 # Meses com figura pronta são pulados (FORCE=1 refaz), e o L já calculado fica guardado: se o tempo
 # acabar, basta enviar de novo.
 #PBS -N proba_L_time
@@ -14,6 +16,8 @@
 
 cd "$PBS_O_WORKDIR" || exit 1
 source jaci/env.sh
+export CHI2=${CHI2:-10}
+[ "$CHI2" != 10 ] && export LTIME_OUT="${LTIME_OUT}_chi2_$CHI2"
 export MPLBACKEND=Agg LTIME_LOGS="$LTIME_OUT/logs"
 mkdir -p "$LTIME_LOGS"
 CORES=${CORES:-256}                       # núcleos usados no nó
@@ -33,7 +37,7 @@ run_month() {
     log="$LTIME_LOGS/$1.log"
     [ -z "$FORCE" ] && [ -s "$fig" ] && { echo "$1: já estava pronto"; return; }
     # configuração do SpacePy separada por mês: ele a regrava sempre que abre, e dois meses juntos colidem
-    if SPACEPY="$SPACEPY/$1" python scripts/proba_Lstar_L.py --start "$start" --end "$end" --jobs "$JOBS" --no-show \
+    if SPACEPY="$SPACEPY/$1" python scripts/proba_Lstar_L.py --start "$start" --end "$end" --jobs "$JOBS" --chi2-max "$CHI2" --no-show \
         --output-dir "$LTIME_OUT" --qd-dir "$QD_DIR" --cache-dir "$LTIME_CACHE" > "$log" 2>&1
     then echo "$1: pronto em $((SECONDS - t0)) s. $(grep 'Lm valid for' "$log" | xargs)"
     else echo "$1: ERRO, veja $log: $(tail -1 "$log")"; fi

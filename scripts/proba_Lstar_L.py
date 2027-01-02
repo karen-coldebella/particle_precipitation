@@ -155,6 +155,10 @@ class Config:
     # in quiet months, the median itself is at the floor).  Everything <= that
     # value -> NaN.
     MASK_FLOOR: bool = True
+    # Floor of each channel, the same in every month (values found in 2013-2019).
+    # None = look for the floor in the data of each run with the rule above, which
+    # can miss it when it is rare (800-1000 keV in 2013-08).
+    FLOORS: Optional[tuple] = (165.0, 113.0, 124.0, 104.0, 1.51, 0.39)
     FLOOR_FRAC: float = 0.01
     FLOOR_MED_MAX: float = 2.0
     # Keep only samples whose local pitch angle (folded to 0-90 deg) is inside
@@ -357,7 +361,9 @@ def mask_quantized_floor(df, cfg):
     flux value (identical in many samples = one-count level / unfolding floor),
     not real flux.  Prints the 3 most frequent values of each channel.
     """
-    for lab, c in cfg.CHANNELS:
+    if cfg.FLOORS is not None and len(cfg.FLOORS) != len(cfg.CHANNELS):
+        raise ValueError(f"FLOORS has {len(cfg.FLOORS)} values for {len(cfg.CHANNELS)} CHANNELS.")
+    for k, (lab, c) in enumerate(cfg.CHANNELS):
         v = df[c].dropna()
         if v.empty:
             continue
@@ -367,9 +373,13 @@ def mask_quantized_floor(df, cfg):
         common = {float(k): int(n) for k, n in vc.head(3).items()}
         print(f"  {lab}: most frequent fluxes {common}  (top = {100 * frac:.1f}% of "
               f"{len(v)} valid samples, median = {med:.4g})")
-        if cfg.MASK_FLOOR and frac > cfg.FLOOR_FRAC and top <= cfg.FLOOR_MED_MAX * med:
-            sel = df[c] <= top * (1.0 + 1e-6)
-            print(f"    -> floor {top:g} detected: {int(sel.sum())} samples <= floor masked")
+        if cfg.FLOORS is not None:
+            floor = cfg.FLOORS[k]
+        else:
+            floor = top if frac > cfg.FLOOR_FRAC and top <= cfg.FLOOR_MED_MAX * med else None
+        if cfg.MASK_FLOOR and floor is not None:
+            sel = df[c] <= floor * (1.0 + 1e-6)
+            print(f"    -> floor {floor:g}: {int(sel.sum())} samples <= floor masked")
             df.loc[sel, c] = np.nan
     return df
 
