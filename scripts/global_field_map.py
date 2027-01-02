@@ -614,7 +614,8 @@ def qd_omnivals(cfg, ticks):
     t, data = t[order], data[order]
     t, keep = np.unique(t, return_index=True)
     data = data[keep]
-    if tt.min() < t[0] or tt.max() > t[-1]:
+    # files go from 00:00 to 23:59: the last minute of the last day uses the 23:59 values
+    if tt.min() < t[0] or tt.max() >= t[-1] + 60:
         raise ValueError("Requested times fall outside the downloaded Qin-Denton data.")
 
     od = {name: np.interp(tt, t, data[:, col]) for name, col in QD_COLUMNS.items()}
@@ -735,15 +736,17 @@ def disk_cache(cfg, key, compute):
     describes the calculation (date, model, grid...).  If the same key was
     computed before, the pickled result is returned instead of recomputing.
     """
-    Path(cfg.CACHE_DIR).mkdir(exist_ok=True)
+    Path(cfg.CACHE_DIR).mkdir(parents=True, exist_ok=True)
     name = hashlib.sha1(json.dumps(key, sort_keys=True, default=str).encode()).hexdigest()[:16]
     f = Path(cfg.CACHE_DIR) / f"{name}.pkl"
     if f.exists():
         with open(f, "rb") as fh:
             return pickle.load(fh)
     result = compute()
-    with open(f, "wb") as fh:
+    tmp = f.with_suffix(f".{os.getpid()}.part")     # an interrupted run never leaves half a file
+    with open(tmp, "wb") as fh:
         pickle.dump(result, fh)
+    os.replace(tmp, f)
     return result
 
 

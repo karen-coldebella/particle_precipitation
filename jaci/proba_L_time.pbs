@@ -1,0 +1,44 @@
+#!/bin/bash
+# Gráficos mensais de L x tempo do PROBA-V/EPT (scripts/proba_Lstar_L.py).
+# Enviar de dentro da pasta do repositório, em /p:
+#   qsub -v FIRST=2015-03 jaci/proba_L_time.pbs                                     # teste com 1 mês
+#   qsub -q pesqhigh -l walltime=06:00:00 -v FIRST=2014-12,LAST=2017-06 jaci/proba_L_time.pbs
+# Saídas: data/probaV_tratado (fluxo limpo, 1 valor por minuto) e results/proba_L_tratado
+# (tabelas = o mesmo com o L; figuras; logs).
+# Meses com figura pronta são pulados (FORCE=1 refaz), e o L já calculado fica guardado: se o tempo
+# acabar, basta enviar de novo.
+#PBS -N proba_L_time
+#PBS -q pesqmini
+#PBS -l select=1:ncpus=256
+#PBS -l place=scatter:excl
+#PBS -l walltime=00:30:00
+#PBS -j oe
+
+cd "$PBS_O_WORKDIR" || exit 1
+source jaci/env.sh
+export MPLBACKEND=Agg LTIME_LOGS="$LTIME_TRATADO/logs"
+mkdir -p "$LTIME_LOGS"
+CORES=${CORES:-256}                       # núcleos usados no nó
+echo "$(date)  $(hostname)  ${FIRST:?defina FIRST=AAAA-MM} a ${LAST:=$FIRST}"
+
+months=()
+for ((m = 10#${FIRST%-*} * 12 + 10#${FIRST#*-} - 1; m <= 10#${LAST%-*} * 12 + 10#${LAST#*-} - 1; m++)); do
+    months+=("$(printf '%04d-%02d' $((m / 12)) $((m % 12 + 1)))")
+done
+at_once=$((${#months[@]} < 8 ? ${#months[@]} : 8))      # meses ao mesmo tempo
+export FORCE JOBS=$((CORES / at_once))                        # processos por mês
+
+run_month() {
+    local start="$1-01" end fig log t0=$SECONDS
+    end=$(date -d "$start +1 month" +%F)
+    fig="$LTIME_TRATADO/figuras/probav_ept_lm_${start//-/}_${end//-/}.png"
+    log="$LTIME_LOGS/$1.log"
+    [ -z "$FORCE" ] && [ -s "$fig" ] && { echo "$1: já estava pronto"; return; }
+    # configuração do SpacePy separada por mês: ele a regrava sempre que abre, e dois meses juntos colidem
+    if SPACEPY="$SPACEPY/$1" python scripts/proba_Lstar_L.py --start "$start" --end "$end" --jobs "$JOBS" --no-show \
+        --output-dir "$LTIME_TRATADO/figuras" --table-dir "$LTIME_TRATADO/tabelas" --treated-dir "$PROBAV_TRATADO" --qd-dir "$QD_DIR" --cache-dir "$LTIME_CACHE" > "$log" 2>&1
+    then echo "$1: pronto em $((SECONDS - t0)) s. $(grep 'Lm valid for' "$log" | xargs)"
+    else echo "$1: ERRO, veja $log: $(tail -1 "$log")"; fi
+}
+export -f run_month
+time printf '%s\n' "${months[@]}" | xargs -P "$at_once" -I{} bash -c 'run_month {}'

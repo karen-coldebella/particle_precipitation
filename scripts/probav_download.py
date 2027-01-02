@@ -15,6 +15,8 @@ Primeira vez (uma vez só por computador): guarda o login da ESA no chaveiro do
 sistema (Keychain no macOS; no Windows, Gerenciador de Credenciais, com
 `pip install keyring`). A senha nunca fica no código.
     python probav_download.py --login
+No Linux (JACI) nada é guardado: o login é pedido no terminal a cada download.
+A pasta dos dados vem da variável PROBAV_DATA_ROOT (veja jaci/env.sh).
 
 Baixar direto pelo terminal:
     python probav_download.py 2015-07                    # mês inteiro
@@ -62,9 +64,13 @@ class LoginError(RuntimeError):
 # PASTAS E ARQUIVOS
 # =============================================================================
 def data_root():
-    """Pasta .../data/probaV deste computador."""
+    """Pasta .../data/probaV deste computador (PROBAV_DATA_ROOT, se definida, tem prioridade)."""
+    if os.environ.get("PROBAV_DATA_ROOT"):
+        return Path(os.environ["PROBAV_DATA_ROOT"])
     if sys.platform == "win32":
         return Path("C:/Users/karen/Programas/particle_precipitation/data/probaV")
+    if sys.platform != "darwin":
+        raise FileNotFoundError("defina a pasta dos dados em PROBAV_DATA_ROOT (na JACI: source jaci/env.sh)")
     # o "*" evita escrever o e-mail da conta no código
     drive = list((Path.home() / "Library" / "CloudStorage").glob(
         "GoogleDrive-*/Meu Drive/ParticlePrecipitation-Results/data"))
@@ -97,8 +103,11 @@ def find_file(day, legacy=True):
 # =============================================================================
 # LOGIN
 # =============================================================================
+_typed = None      # login digitado no Linux: só na memória, para renovar a sessão sem perguntar de novo
+
+
 def read_credentials():
-    """(e-mail, senha) guardados no chaveiro, ou None."""
+    """(e-mail, senha) guardados no chaveiro, ou None. No Linux, pergunta no terminal."""
     if sys.platform == "darwin":
         find = ["security", "find-generic-password", "-s", KEYCHAIN_SERVICE]
         info = subprocess.run(find, capture_output=True, text=True)
@@ -107,13 +116,22 @@ def read_credentials():
         if secret.returncode or not user:
             return None
         return user.group(1), secret.stdout.rstrip("\n")
+    if sys.platform != "win32":
+        global _typed
+        if _typed is None and sys.stdin.isatty():       # dentro de um job não há quem digite
+            import getpass
+            user = input("E-mail da conta ESA Space Weather: ").strip()
+            _typed = user, getpass.getpass("Senha (não aparece e não fica guardada): ")
+        return _typed
     import keyring
     cred = keyring.get_credential(KEYCHAIN_SERVICE, None)
     return (cred.username, cred.password) if cred else None
 
 
 def save_credentials():
-    """Pergunta o login no terminal e guarda no chaveiro."""
+    """Pergunta o login no terminal e guarda no chaveiro (no Linux, não guarda)."""
+    if sys.platform not in ("darwin", "win32"):
+        return
     user = input("E-mail da conta ESA Space Weather: ").strip()
     if sys.platform == "darwin":
         subprocess.run(["security", "delete-generic-password", "-s", KEYCHAIN_SERVICE],
@@ -166,8 +184,9 @@ def login():
     """Sessão já autenticada no servidor dos dados."""
     cred = read_credentials()
     if cred is None:
-        raise LoginError("login da ESA não configurado neste computador. Rode uma vez, no "
-                         "terminal: python probav_download.py --login")
+        raise LoginError("login da ESA não configurado neste computador. No Mac ou Windows, rode uma "
+                         "vez: python probav_download.py --login. No Linux, baixe pelo terminal, "
+                         "não dentro de um job.")
     s = requests.Session()
     r = s.get(SITE + "index.php", timeout=TIMEOUT)
     r.raise_for_status()
@@ -293,7 +312,7 @@ def main():
         except (LoginError, requests.RequestException) as err:
             print(f"Login guardado, mas o teste falhou: {err}")
             return 1
-        print("Login guardado e testado: OK")
+        print("Login testado: OK" if sys.platform == "linux" else "Login guardado e testado: OK")
     if not a.period:
         return 0
 

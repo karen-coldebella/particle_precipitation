@@ -1,0 +1,3 @@
+# os scripts da JACI precisam de quebra de linha Unix, mesmo editados no Windows
+*.sh text eol=lf
+*.pbs text eol=lf

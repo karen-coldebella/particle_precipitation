@@ -23,7 +23,11 @@ What changed with respect to v1 (and why)
       old behaviour and "LI" uses the L-shell column already in the EPT file.
     * Quality control: e-Chi2 cut on by default, FLAG is read and reported,
       and the quantized "floor" flux (same value repeated for many samples,
-      e.g. 165.0 / 113.0 in the first bins) is detected and masked.
+      e.g. 165.0 / 113.0 in the first bins = one counted particle) is the
+      detection limit.  The flux of a minute is the median of ALL its good
+      samples, zeros (nothing counted) and floor included; if the median is at
+      the floor or below, the flux is NaN and 'below_...' is True.  (Dropping
+      the low samples before the median kept isolated 2-s spikes as real flux.)
     * Default plot = scatter of the actual 60-s samples (PLOT_MODE="SCATTER");
       the binned grid ("GRID") is still available and is coarser by default
       in L (0.2) and finer in time (1 h).
@@ -88,6 +92,7 @@ import argparse
 import gzip
 import hashlib
 import io
+import multiprocessing
 import time
 import warnings
 from dataclasses import dataclass, replace
@@ -141,18 +146,16 @@ class Config:
     PRINT_HEADER: bool = True               # print the header of the first file read
 
     # ---- quality control ----------------------------------------------------
-    # Samples with e-Chi2 >= CHI2_MAX are discarded (None = no chi2 cut).  The
-    # chi2 percentiles are printed so you can tune it.  NOTE: more than half of
-    # the samples have chi2 = 0 (they pass); the cut removes the huge tail.
-    CHI2_MAX: Optional[float] = 10.0
+    # Samples with e-Chi2 >= CHI2_MAX are discarded (None = no chi2 cut).  The EPT
+    # team recommends 2 (Borisov, ESWW 2019).  The percentiles are printed.
+    CHI2_MAX: Optional[float] = 2.0
     # Keep only samples whose FLAG is in this tuple (None = keep all).  The
     # FLAG values present are printed on every run.
     FLAG_OK: Optional[tuple] = None
-    # Mask the quantized floor flux: the most frequent flux value of a channel
-    # (e.g. 165.0) when it is shared by more than FLOOR_FRAC of the valid
-    # samples and is <= the channel median.  Everything <= that value -> NaN.
-    MASK_FLOOR: bool = True
-    FLOOR_FRAC: float = 0.01
+    # Detection limit (quantized floor) of each channel, the same in every month
+    # (values found in 2013-2019): the flux of one counted particle.
+    FLOORS: tuple = (165.0, 113.0, 124.0, 104.0, 1.51, 0.39)
+    MIN_GOOD: int = 5                       # good samples needed for the flux of a time bin (of ~30)
     # Keep only samples whose local pitch angle (folded to 0-90 deg) is inside
     # (min, max).  None = keep all.  L* below is computed for LOCALLY MIRRORING
     # particles (see LSTAR_ALPHA_DEG), so (60, 90) keeps the consistent samples.
@@ -174,7 +177,9 @@ class Config:
     # = particles mirroring at the satellite, the natural choice for a LEO
     # detector (L is then the shell through the spacecraft position).
     LSTAR_ALPHA_DEG: float = 90.0
+    L_FILE_MAX: float = 10.0                # L is not computed where LI of the file is higher (polar caps)
     CHUNK: int = 240                        # points per IRBEM call (= cache unit)
+    JOBS: int = 1                           # chunks computed at the same time (Linux only, e.g. JACI)
     QD_DIR: str = "QinDenton"
     CACHE_DIR: str = ".map_cache"
 
@@ -186,19 +191,31 @@ class Config:
     L_MAX: float = 6.0
     L_BIN: float = 0.2                      # GRID: L bin
     CMAP: str = "jet"
-    # Color range: None = each panel has its own; a number = same limit in all panels
-    VMIN: Optional[float] = None            # None = 1st percentile of each panel
-    VMAX: Optional[float] = None            # None = 99.5th percentile of each panel
+    # Color range of each channel, the same in every figure, so that months can be
+    # compared (arrows on the color bar = values outside the range are saturated).
+    # None = each figure uses its own 1st-99.5th percentiles.
+    FLUX_RANGE: Optional[tuple] = ((2e2, 2e6),      # 500-600 keV
+                                   (1e2, 2e5),      # 600-700 keV
+                                   (1e2, 1e5),      # 700-800 keV
+                                   (1e2, 5e4),      # 800-1000 keV
+                                   (1e0, 2e3),      # 1000-2400 keV
+                                   (3e-1, 1e1))     # 2400-8000 keV
+    VMIN: Optional[float] = None            # a number = same limit in all panels
+    VMAX: Optional[float] = None
+    DST_RANGE: Optional[tuple] = (-250, 100)        # nT, same axis in every figure (Kp: 0-9)
     FONTSIZE: float = 18                    # all texts of the figures (title/energies: +2)
     GEOMAG_PANEL: bool = True               # last panel: Dst (left axis) and Kp (right axis)
     # empty = Google Drive: .../ParticlePrecipitation-Results/figures/proba_Lstar_L
     # (see drive_output_dir); or write any other folder here, e.g. "figures"
     OUTPUT_DIR: str = ""
+    TABLE_DIR: str = ""                     # CSV with flux and L (empty = OUTPUT_DIR)
+    TREATED_DIR: str = ""                   # also save the 1-min flux without L here (empty = no)
     OUTPUT: str = ""                        # empty = automatic name
     SAVE_CSV: bool = True                   # also save the DataFrame
     DIAG: bool = True                       # also save the validity map (lon x lat)
     DPI: int = 200
     SHOW: bool = True
+    ONLY_DOWNLOAD_QD: bool = False          # set by --download-qd
 
 
 def drive_output_dir():
@@ -336,34 +353,15 @@ def load_proba_v(cfg):
 # =============================================================================
 # SECTION 3 - CLEAN AND BIN  ->  DataFrame
 # =============================================================================
-def mask_quantized_floor(df, cfg):
-    """
-    Detect and mask the quantized floor of each channel: the most frequent
-    flux value (identical in many samples = one-count level / unfolding floor),
-    not real flux.  Prints the 3 most frequent values of each channel.
-    """
-    for lab, c in cfg.CHANNELS:
-        v = df[c].dropna()
-        if v.empty:
-            continue
-        vc = v.round(3).value_counts()
-        top, frac = float(vc.index[0]), float(vc.iloc[0]) / len(v)
-        med = float(v.median())
-        common = {float(k): int(n) for k, n in vc.head(3).items()}
-        print(f"  {lab}: most frequent fluxes {common}  (top = {100 * frac:.1f}% of "
-              f"{len(v)} valid samples, median = {med:.4g})")
-        if cfg.MASK_FLOOR and frac > cfg.FLOOR_FRAC and top <= med:
-            sel = df[c] <= top * (1.0 + 1e-6)
-            print(f"    -> floor {top:g} detected: {int(sel.sum())} samples <= floor masked")
-            df.loc[sel, c] = np.nan
-    return df
-
-
 def bin_proba_v(raw, cfg):
     """
     Quality mask + time binning.  Returns a DataFrame indexed by the CENTER of
-    each time bin with columns: one flux column per channel (median of the bin),
-    pitch_deg, lat, lon, rad_Re, L_file (means/medians of the bin), n_samples.
+    each time bin with columns: one flux column per channel (median of the good
+    samples, NaN if at the detection limit or below), one below_... column per
+    channel (True = measured, but not above the limit), pitch_deg, lat, lon,
+    rad_Re, L_file (means/medians of the bin), n_samples, n_good.
+    All time bins with a position are kept, so the L calculation does not depend
+    on how the flux is cleaned.
     """
     df = raw[(raw["time"] >= cfg.START) & (raw["time"] < cfg.END)].copy()
     if df.empty:
@@ -393,10 +391,11 @@ def bin_proba_v(raw, cfg):
         df.loc[bad, flux_cols] = np.nan
         print(f"  chi2 >= {cfg.CHI2_MAX}: {int(bad.sum())} samples masked")
 
-    # zero / negative (= filtered out in the file) / fill -> NaN, then the floor
+    # negative = filtered out by the EPT team (file header); zero = nothing counted, a valid sample
     for c in flux_cols:
-        df.loc[~(df[c] > 0), c] = np.nan
-    df = mask_quantized_floor(df, cfg)
+        df.loc[~(df[c] >= 0), c] = np.nan
+    if len(cfg.FLOORS) != len(cfg.CHANNELS):
+        raise ValueError(f"FLOORS has {len(cfg.FLOORS)} values for {len(cfg.CHANNELS)} CHANNELS.")
 
     p = df["pitch"].to_numpy(float)
     p = np.where((p >= 0) & (p <= 180), p, np.nan)
@@ -410,17 +409,24 @@ def bin_proba_v(raw, cfg):
     lonr = np.deg2rad(df["lon"])
     df["lx"], df["ly"] = np.cos(lonr), np.sin(lonr)  # circular mean of longitude
     g = df.groupby("tbin")
-    out = pd.DataFrame({ch_name(lab): g[col].median() for lab, col in cfg.CHANNELS})
+    out, below = pd.DataFrame(index=g.size().index), {}
+    for (lab, col), floor in zip(cfg.CHANNELS, cfg.FLOORS):
+        med = g[col].median().where(g[col].count() >= cfg.MIN_GOOD)
+        above = med > floor * (1.0 + 1e-6)
+        out[ch_name(lab)] = med.where(above)
+        below[ch_name(lab).replace("flux_", "below_")] = med.notna() & ~above
+        print(f"  {lab}: {int(above.sum())} bins with flux, {int((med.notna() & ~above).sum())} at the "
+              f"detection limit ({floor:g}) or below, {int(med.isna().sum())} without {cfg.MIN_GOOD} good samples")
+    out = out.assign(**below)
     out["pitch_deg"] = g["pa"].mean()
     out["lat"] = g["lat"].mean()
     out["lon"] = np.rad2deg(np.arctan2(g["ly"].mean(), g["lx"].mean()))
     out["rad_Re"] = g["rad_km"].mean() / RE_KM
     out["L_file"] = g["LI"].median()
     out["n_samples"] = g.size()
+    out["n_good"] = g[flux_cols[0]].count()
     out.index = out.index + pd.Timedelta(seconds=cfg.BIN_S / 2.0)
     out.index.name = "time"
-    fcols = [ch_name(lab) for lab, _ in cfg.CHANNELS]
-    out = out.dropna(subset=fcols, how="all")
     out = out.dropna(subset=["lat", "lon", "rad_Re"])
     print(f"  DataFrame: {len(out)} time bins of {cfg.BIN_S} s")
     return out
@@ -430,6 +436,28 @@ def bin_proba_v(raw, cfg):
 # =============================================================================
 # SECTION 4 - Lm AND L* ALONG THE PROBA-V ORBIT
 # =============================================================================
+_TASK = None                                # function run by the workers (inherited by fork)
+
+
+def _run_task(i):
+    return _TASK(i)
+
+
+def run_chunks(task, n, jobs):
+    """
+    Yield task(0), task(1), ..., task(n-1), in this order.  With jobs > 1 the
+    chunks are computed by `jobs` processes; the result of each chunk is the same.
+    """
+    global _TASK
+    if jobs <= 1 or n <= 1:
+        yield from map(task, range(n))
+        return
+    _TASK = task
+    spacepy.config["ncpus"] = 1             # the chunks are the parallel unit, not IRBEM
+    with multiprocessing.get_context("fork").Pool(min(jobs, n)) as pool:
+        yield from pool.imap(_run_task, range(n))
+
+
 def recover_lost_lm(Lm, t, xyz, cfg, mcfg, ext):
     """
     IRBEM returns a NEGATIVE Lm when the field line is closed but the particle
@@ -445,8 +473,10 @@ def recover_lost_lm(Lm, t, xyz, cfg, mcfg, ext):
     lost = np.zeros(len(Lm), dtype=bool)
     todo = np.where(~np.isfinite(Lm))[0]
     irb, spc, spt = _irbem()
-    for i0 in range(0, len(todo), cfg.CHUNK):
-        idx = todo[i0:i0 + cfg.CHUNK]
+    chunks = [todo[i0:i0 + cfg.CHUNK] for i0 in range(0, len(todo), cfg.CHUNK)]
+
+    def task(k):
+        idx = chunks[k]
         when = [t[i] for i in idx]
         key = dict(kind="probav_lm_signed_v1", ext=str(ext), alpha=float(cfg.LSTAR_ALPHA_DEG),
                    t=hashlib.sha1("".join(w.isoformat() for w in when).encode()).hexdigest(),
@@ -460,9 +490,13 @@ def recover_lost_lm(Lm, t, xyz, cfg, mcfg, ext):
             return np.asarray(out["Lm"], dtype=float).reshape(len(idx), -1)[:, 0]
 
         try:
-            v = disk_cache(mcfg, key, _calc)
+            return disk_cache(mcfg, key, _calc)
         except Exception as err:
             warnings.warn(f"get_Lm failed for {len(idx)} points ({type(err).__name__}: {err}).")
+            return None
+
+    for idx, v in zip(chunks, run_chunks(task, len(chunks), cfg.JOBS)):
+        if v is None:
             continue
         ok = np.isfinite(v) & (v != 0) & (np.abs(v) <= 50)      # IRBEM fill = -1e31
         Lm[idx[ok]] = np.abs(v[ok])
@@ -486,6 +520,9 @@ def add_lstar(df, cfg, mcfg):
     lm_lost : True where L_m comes from a negative IRBEM value, i.e. a locally
             mirroring particle is in the bounce loss cone (see recover_lost_lm).
     """
+    whole = df
+    df = whole[~(whole["L_file"] > cfg.L_FILE_MAX)]
+    print(f"  {len(whole) - len(df)} bins with LI > {cfg.L_FILE_MAX:g} (polar caps): L not computed")
     ext = lstar_ext_model(mcfg)
     irb, spc, spt = _irbem()
     n = len(df)
@@ -499,8 +536,10 @@ def add_lstar(df, cfg, mcfg):
     print(f"Computing L*/Lm ({lstar_field_label(mcfg)}, alpha = {cfg.LSTAR_ALPHA_DEG:g} deg) "
           f"for {n} points in {n_chunks} chunks of {cfg.CHUNK}...")
 
-    for k, i0 in enumerate(range(0, n, cfg.CHUNK)):
-        sl = slice(i0, min(n, i0 + cfg.CHUNK))
+    slices = [slice(i0, min(n, i0 + cfg.CHUNK)) for i0 in range(0, n, cfg.CHUNK)]
+
+    def task(k):
+        sl = slices[k]
         # kind changed to *_v2: the cache of v1 holds only L* (1-D arrays)
         key = dict(kind="probav_lstar_v2", t0=t[sl][0].isoformat(), n=int(sl.stop - sl.start),
                    ext=str(ext), alpha=float(cfg.LSTAR_ALPHA_DEG),
@@ -527,18 +566,20 @@ def add_lstar(df, cfg, mcfg):
             return np.column_stack(cols)
 
         try:
-            L[sl] = disk_cache(mcfg, key, _calc)
+            return disk_cache(mcfg, key, _calc)
         except Exception as err:
             warnings.warn(f"L* chunk {k + 1}/{n_chunks} failed ({type(err).__name__}: {err}); "
                           "NaN for these points.")
+            return np.nan
+
+    for k, values in enumerate(run_chunks(task, n_chunks, cfg.JOBS)):
+        L[slices[k]] = values
         el = time.time() - t_start
         print(f"  chunk {k + 1}/{n_chunks} done, {el:.0f} s elapsed", flush=True)
 
-    out = df.copy()
-    out["L_star"] = L[:, 0]
     L[:, 1], lost = recover_lost_lm(L[:, 1], t, xyz, cfg, mcfg, ext)
-    out["L_m"] = L[:, 1]
-    out["lm_lost"] = lost
+    out = whole.join(pd.DataFrame({"L_star": L[:, 0], "L_m": L[:, 1], "lm_lost": lost}, index=df.index))
+    out["lm_lost"] = out["lm_lost"].eq(True)
     n_s, n_m = int(np.isfinite(L[:, 0]).sum()), int(np.isfinite(L[:, 1]).sum())
     print(f"  L* valid for {n_s} of {n} points ({100 * n_s / max(n, 1):.0f}%)")
     print(f"  Lm valid for {n_m} of {n} points ({100 * n_m / max(n, 1):.0f}%)")
@@ -642,7 +683,9 @@ def plot_L_time(df, cfg, field_label, geomag=None):
     cmap = plt.get_cmap(cfg.CMAP).copy()
     cmap.set_bad("0.88")
 
-    for ax, (label, _col) in zip(axes, cfg.CHANNELS):
+    if cfg.FLUX_RANGE is not None and len(cfg.FLUX_RANGE) != n:
+        raise ValueError(f"FLUX_RANGE has {len(cfg.FLUX_RANGE)} ranges for {n} CHANNELS.")
+    for i, (ax, (label, _col)) in enumerate(zip(axes, cfg.CHANNELS)):
         fcol = ch_name(label)
         d = df[[ycol, fcol]].dropna()
         d = d[(d[ycol] >= cfg.L_MIN) & (d[ycol] <= cfg.L_MAX)]
@@ -657,8 +700,9 @@ def plot_L_time(df, cfg, field_label, geomag=None):
             ax.text(0.5, 0.5, "no data", transform=ax.transAxes, ha="center", va="center")
             continue
         fin = d[fcol].to_numpy(float)
-        vmin = cfg.VMIN if cfg.VMIN is not None else np.nanpercentile(fin, 1)
-        vmax = cfg.VMAX if cfg.VMAX is not None else np.nanpercentile(fin, 99.5)
+        lo, hi = cfg.FLUX_RANGE[i] if cfg.FLUX_RANGE else np.nanpercentile(fin, [1, 99.5])
+        vmin = cfg.VMIN if cfg.VMIN is not None else lo
+        vmax = cfg.VMAX if cfg.VMAX is not None else hi
         if not vmax > vmin:
             vmin, vmax = fin.min() / 2, fin.max() * 2
         norm = LogNorm(vmin=vmin, vmax=vmax)
@@ -672,12 +716,16 @@ def plot_L_time(df, cfg, field_label, geomag=None):
             x = mdates.date2num(edges_t)
             pc = ax.pcolormesh(x, edges_L, np.ma.masked_invalid(Z), cmap=cmap,
                                norm=norm, shading="flat")
-        cb = fig.colorbar(pc, ax=ax, pad=0.01)
+        cb = fig.colorbar(pc, ax=ax, pad=0.01, extend="both" if cfg.FLUX_RANGE else "neither")
         cb.set_label("Electron flux\n[cm$^{-2}$ s$^{-1}$ sr$^{-1}$ MeV$^{-1}$]")
         ax.grid(alpha=0.25, lw=0.4)
 
     if geomag is not None:
         plot_geomag(axes[-1], *geomag)
+        if cfg.DST_RANGE is not None:
+            axes[-1].set_ylim(cfg.DST_RANGE)
+            if geomag[0].min() < cfg.DST_RANGE[0] or geomag[0].max() > cfg.DST_RANGE[1]:
+                warnings.warn(f"Dst outside DST_RANGE {cfg.DST_RANGE}: the line is cut.")
 
     axes[-1].xaxis_date()
     loc = mdates.AutoDateLocator()
@@ -730,6 +778,14 @@ def parse_args(cfg):
     p.add_argument("--model", help="external field model (T89, T96, T01, T01STORM, T05)")
     p.add_argument("--bin-s", type=int, help="time bin of the DataFrame, seconds")
     p.add_argument("--output", help="output file name")
+    p.add_argument("--output-dir", help="folder of the figures and CSV (OUTPUT_DIR)")
+    p.add_argument("--table-dir", help="folder of the CSV with flux and L (default: --output-dir)")
+    p.add_argument("--treated-dir", help="folder for the cleaned 1-min flux without L")
+    p.add_argument("--qd-dir", help="folder of the Qin-Denton files (QD_DIR)")
+    p.add_argument("--cache-dir", help="folder of the L cache (CACHE_DIR)")
+    p.add_argument("--jobs", type=int, help="processes for the L calculation (Linux only)")
+    p.add_argument("--download-qd", action="store_true",
+                   help="only download the Qin-Denton files of the period, then stop")
     p.add_argument("--no-diag", action="store_true", help="do not make the validity map")
     p.add_argument("--no-show", action="store_true", help="do not open the figure window")
     a, _unknown = p.parse_known_args()      # ignores extra args (Jupyter/Spyder)
@@ -753,6 +809,20 @@ def parse_args(cfg):
         cfg = replace(cfg, BIN_S=a.bin_s)
     if a.output:
         cfg = replace(cfg, OUTPUT=a.output)
+    if a.output_dir:
+        cfg = replace(cfg, OUTPUT_DIR=a.output_dir)
+    if a.table_dir:
+        cfg = replace(cfg, TABLE_DIR=a.table_dir)
+    if a.treated_dir:
+        cfg = replace(cfg, TREATED_DIR=a.treated_dir)
+    if a.qd_dir:
+        cfg = replace(cfg, QD_DIR=a.qd_dir)
+    if a.cache_dir:
+        cfg = replace(cfg, CACHE_DIR=a.cache_dir)
+    if a.jobs:
+        cfg = replace(cfg, JOBS=a.jobs)
+    if a.download_qd:
+        cfg = replace(cfg, ONLY_DOWNLOAD_QD=True)
     if a.no_diag:
         cfg = replace(cfg, DIAG=False)
     if a.no_show:
@@ -760,10 +830,31 @@ def parse_args(cfg):
     return cfg
 
 
+def download_qd_period(cfg, mcfg):
+    """
+    Download the Qin-Denton files of [START, END), plus one day before and after
+    (used in the interpolation near midnight).  Files already saved are kept.
+    """
+    day = datetime(cfg.START.year, cfg.START.month, cfg.START.day) - timedelta(days=1)
+    n, missing = 0, []
+    while day < cfg.END + timedelta(days=1):
+        try:
+            download_qd_day(mcfg, day)
+            n += 1
+        except Exception as err:
+            missing.append(f"{day:%Y-%m-%d}")
+            print(f"  {day:%Y-%m-%d}: {type(err).__name__}: {err}")
+        day += timedelta(days=1)
+    print(f"Qin-Denton: {n} days saved in {Path(mcfg.QD_DIR).resolve()}, {len(missing)} missing"
+          + (": " + " ".join(missing) if missing else ""))
+
+
 def main():
     cfg = parse_args(Config())
     mcfg = MapConfig(EXTERNAL_MODEL=cfg.EXTERNAL_MODEL, LSTAR_FIELD=cfg.LSTAR_FIELD,
                      QD_DIR=cfg.QD_DIR, CACHE_DIR=cfg.CACHE_DIR)
+    if cfg.ONLY_DOWNLOAD_QD:
+        return download_qd_period(cfg, mcfg)
     lstar_ext_model(mcfg)                   # validates LSTAR_FIELD before any work
     field_label = lstar_field_label(mcfg)
     axis_info(cfg, field_label)             # validates L_AXIS before any work
@@ -777,11 +868,18 @@ def main():
     print(f"PROBA-V/EPT | {cfg.START:%Y-%m-%d %H:%M} -> {cfg.END:%Y-%m-%d %H:%M} UTC")
     raw = load_proba_v(cfg)
     df = bin_proba_v(raw, cfg)
+    if cfg.TREATED_DIR:
+        path = Path(cfg.TREATED_DIR).expanduser() / f"probav_ept_1min_{cfg.START:%Y%m%d}_{cfg.END:%Y%m%d}.csv"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        df.to_csv(path, float_format="%.6g")
+        print(f"Treated data saved: {path.resolve()}")
     df = add_lstar(df, cfg, mcfg)
 
     stem = f"probav_ept_{cfg.L_AXIS.lower()}_{cfg.START:%Y%m%d}_{cfg.END:%Y%m%d}"
     if cfg.SAVE_CSV:
-        csv_path = out_dir / f"{stem}.csv"
+        table_dir = Path(cfg.TABLE_DIR).expanduser() if cfg.TABLE_DIR else out_dir
+        table_dir.mkdir(parents=True, exist_ok=True)
+        csv_path = table_dir / f"{stem}.csv"
         df.to_csv(csv_path)
         print(f"DataFrame saved: {csv_path.resolve()}")
     print(df.head())
