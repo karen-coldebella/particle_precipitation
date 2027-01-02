@@ -17,7 +17,6 @@ source jaci/env.sh
 export MPLBACKEND=Agg LTIME_LOGS="$LTIME_OUT/logs"
 mkdir -p "$LTIME_LOGS"
 CORES=${CORES:-256}                       # núcleos usados no nó
-python -c "import spacepy.time"  # cria a configuração antes dos processos paralelos
 echo "$(date)  $(hostname)  ${FIRST:?defina FIRST=AAAA-MM} a ${LAST:=$FIRST}"
 
 months=()
@@ -33,7 +32,8 @@ run_month() {
     fig="$LTIME_OUT/probav_ept_lm_${start//-/}_${end//-/}.png"
     log="$LTIME_LOGS/$1.log"
     [ -z "$FORCE" ] && [ -s "$fig" ] && { echo "$1: já estava pronto"; return; }
-    if python scripts/proba_Lstar_L.py --start "$start" --end "$end" --jobs "$JOBS" --no-show \
+    # configuração do SpacePy separada por mês: ele a regrava sempre que abre, e dois meses juntos colidem
+    if SPACEPY="$SPACEPY/$1" python scripts/proba_Lstar_L.py --start "$start" --end "$end" --jobs "$JOBS" --no-show \
         --output-dir "$LTIME_OUT" --qd-dir "$QD_DIR" --cache-dir "$LTIME_CACHE" > "$log" 2>&1
     then echo "$1: pronto em $((SECONDS - t0)) s. $(grep 'Lm valid for' "$log" | xargs)"
     else echo "$1: ERRO, veja $log: $(tail -1 "$log")"; fi
