@@ -16,7 +16,7 @@ month = pd.Period(sys.argv[1], "M")
 name = f"probav_ept_lm_{month.start_time:%Y%m%d}_{(month + 1).start_time:%Y%m%d}.csv"
 old = pd.read_csv(os.environ.get("LTIME_OUT", "results/proba_Lstar_L") + "_chi2_2/" + name, index_col=0, parse_dates=True)
 cols = [c for c in old.columns if c.startswith("flux_")]
-with xr.open_dataset(f"{os.environ.get('PROBAV_OUT', 'results/probav_monthly')}/netcdf/probav_ept_{month:%Y%m}.nc") as ds:
+with xr.open_dataset(f"{os.environ.get('PROBAV_OUT', 'results/probav_monthly')}/netcdf/probav_ept_{month.start_time:%Y%m}.nc") as ds:
     raw = pd.DataFrame(ds["e_flux"].values.astype(float), index=ds.time.values, columns=cols)
     raw[~(ds["e_Chi2"].values < 2)] = np.nan
 raw = raw.where(raw >= 0)                                   # negativo = medida filtrada pela equipe do EPT
