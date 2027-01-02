@@ -198,7 +198,7 @@ class Config:
 
     # ---- Layer M: McIlwain L (IGRF only) -------------------------------------
     LM_LEVELS: tuple = (1.2, 1.5, 2, 3, 4)
-    LM_STEP_DEG: float = 2.0        # lat/lon step of the Lm grid
+    LM_STEP_DEG: float = 1.0        # lat/lon step of the Lm grid
 
     # ---- Layer B: L* --------------------------------------------------------
     # Field used for L* (and for tracing the L* contours to the map surface):
